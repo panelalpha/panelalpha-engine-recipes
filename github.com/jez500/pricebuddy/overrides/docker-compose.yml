@@ -1,0 +1,107 @@
+# Compose-replace: the repository's docker-compose.yml, run from the published
+# images of the current release, with the login the engine generates seeded by
+# the app's own first-boot initialisation.
+#   - jez500/pricebuddy:v1.1.2 (the app: assets already compiled) on 8080:80
+#   - mysql:8.2 with upstream's --skip-log-bin, on a named volume; the passwords
+#     are generated once by hooks/prepare.sh and interpolated from ~/project/.env
+#   - jez500/seleniumbase-scrapper:v1.0.1, the price scraper, with no published
+#     port: the app reaches it as http://scraper:3000
+#   - APP_USER_EMAIL / APP_USER_PASSWORD from ../.panelalpha/app-credentials.env:
+#     /start-app.sh runs `php artisan buddy:init-db`, which creates the first
+#     Admin with them while the database is new and never touches it afterwards
+#   - the repo's `./.env:/app/.env` bind is gone: APP_KEY comes from the
+#     environment instead, and a bind of a file the project does not contain is
+#     created as a directory (every page 500s)
+x-pricebuddy: &pricebuddy
+  APP_ENV: production
+  APP_DEBUG: "false"
+  # Rewritten to the project's public https origin by the platform.
+  APP_URL: http://localhost
+  DB_CONNECTION: mysql
+  DB_HOST: database
+  DB_PORT: "3306"
+  DB_DATABASE: pricebuddy
+  DB_USERNAME: pricebuddy
+  DB_PASSWORD: ${DB_PASSWORD}
+  SCRAPER_BASE_URL: http://scraper:3000
+  # Upstream's default: prices are linked to the store's affiliate programme
+  # where one exists. Turn it off under Settings if the links are unwanted.
+  AFFILIATE_ENABLED: "true"
+
+services:
+  database:
+    image: mysql:8.2
+    restart: unless-stopped
+    # MySQL 8 keeps 30 days of binary logs by default; PriceBuddy uses none and
+    # they grow without bound.
+    command: --skip-log-bin
+    environment:
+      MYSQL_DATABASE: pricebuddy
+      MYSQL_USER: pricebuddy
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - pricebuddy-db:/var/lib/mysql
+    healthcheck:
+      # A real query as the app's own user: `mysqladmin ping` answers even when
+      # access is denied, so it would report healthy before the user exists.
+      test:
+        - CMD-SHELL
+        - mysql -h127.0.0.1 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD" -e 'SELECT 1' "$$MYSQL_DATABASE" >/dev/null 2>&1 || exit 1
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    mem_limit: 1g
+
+  app:
+    image: jez500/pricebuddy:v1.1.2
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    env_file:
+      # APP_USER_EMAIL / APP_USER_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      <<: *pricebuddy
+      APP_KEY: ${APP_KEY}
+    volumes:
+      # Uploaded images, sessions and logs; the database is on its own volume.
+      - pricebuddy-storage:/app/storage
+    ports:
+      - "8080:80"
+    healthcheck:
+      # Laravel's own health route (bootstrap/app.php: health: '/up'). The image
+      # has curl; /start-app.sh is still running migrations and the caches when
+      # the container starts, hence the generous start_period.
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/up >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 120s
+    mem_limit: 1g
+
+  scraper:
+    image: jez500/seleniumbase-scrapper:v1.0.1
+    restart: unless-stopped
+    # Chromium under SeleniumBase: capped so one runaway scrape cannot take the
+    # account down with it.
+    shm_size: 512m
+    mem_limit: 1500m
+
+  # Starts nothing, exits 0, and gates the deploy on the app answering: the
+  # engine runs `docker compose up -d` without --wait, so without this the
+  # deploy is finished before the first boot has created the admin.
+  ready:
+    image: docker.io/library/alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  pricebuddy-db: {}
+  pricebuddy-storage: {}

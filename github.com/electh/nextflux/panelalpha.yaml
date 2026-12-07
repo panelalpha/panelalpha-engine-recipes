@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Nextflux is a React + Vite RSS reader *client*, not a server: it stores
+  nothing, has no accounts of its own and no database, and every visitor meets
+  a login form asking for three things — a Miniflux server URL, a username and a
+  password (src/pages/LoginPage.jsx, which reads all three from the query string
+  as well). A bare deploy of this repository gives a visitor a form with no
+  server to point it at and no account to use, which is the login-missing
+  verdict this recipe exists to fix.
+
+  The repository answers the first half itself: compose.yml runs
+  miniflux/miniflux with postgres beside it and Nextflux in front. This recipe
+  runs that stack from this checkout — the Caddy image the repository's own
+  Dockerfile builds, so a preview shows the branch under review — with the
+  pinned Miniflux and Postgres releases, Miniflux on a base path of /miniflux
+  (BASE_URL=…/miniflux, which Miniflux supports natively: it mounts its routes
+  under the base path and strips it) and no port of its own published.
+
+  The account cannot come from a browser: Miniflux has no self-registration at
+  all, and its admin is created out of band. Its own startup variables do it —
+  RUN_MIGRATIONS=1, CREATE_ADMIN=1, ADMIN_USERNAME, ADMIN_PASSWORD — and the
+  creation is guarded by `store.UserExists(username)` (internal/cli/create_admin.go),
+  so it runs on the first boot only: a redeploy keeps the admin and a password
+  the owner later changes is never reset. The username is fixed `admin` and the
+  password is the one the engine generates for the account (`credentials:`
+  below, ~/.panelalpha/app-credentials.env, GET /projects/{name}/app-credentials).
+
+  The one thing a visitor cannot know is handed to the form by the Caddyfile
+  the recipe mounts over the image's own: GET / — and `login_path: /login`
+  below, which is where GO! links the generated login — answers 302 to
+  /login?serverUrl=%2Fminiflux, so the server URL is filled in and the username
+  and password GO! shows are what is left to type (LoginPage reads `username`
+  from the query string only beside a password, which is why that one is not
+  prefilled), and /miniflux/* is reverse-proxied to Miniflux on the same
+  origin. Everything else is the repository's static bundle, unchanged.
+
+  The postgres role's password is generated once by hooks/prepare.sh into
+  ~/.panelalpha/nextflux/miniflux.env, with the DATABASE_URL built from it, and
+  both services read that file — a redeploy re-clones ~/project, so the store
+  cannot live there, and a new value would lock Miniflux out of the volume it
+  already owns.
+# The strategy this repository deploys by: its own compose.yml is a usable
+# stack, and the recipe replaces it with the same services built from here.
+extends: compose
+credentials:
+  login_path: /login
+  fields:
+    ADMIN_USERNAME: {kind: username, value: admin}
+    ADMIN_PASSWORD: {kind: password}
+port: 3000
+health:
+  # Miniflux runs its migrations before it binds :8080 (RUN_MIGRATIONS), and
+  # Nextflux serves nothing until it is healthy.
+  start_period: 180

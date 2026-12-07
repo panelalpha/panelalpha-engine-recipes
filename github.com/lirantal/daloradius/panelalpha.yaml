@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  daloRADIUS is a RADIUS web management application (PHP, PDO MySQL) for
+  hotspots and ISP deployments: user, NAS, group, accounting and billing
+  management in the operators UI, plus a captive-portal login for RADIUS users.
+  The repository's docker-compose.yml runs MariaDB, FreeRADIUS and two Apache
+  vhosts in one stack, publishes the users portal on :80 and the operators UI
+  on 127.0.0.1:8000, and keeps the database in ./data/mysql inside the
+  checkout; a redeploy empties ~/project, so that database would not survive.
+
+  == Why compose-replace ==
+
+  This file keeps the repository's stack and the images built from it
+  (Dockerfile, Dockerfile-freeradius), with three changes: the database and the
+  FreeRADIUS state live on named volumes; the operators UI is the published
+  port (`8000`, which is what the engine proxies), because that is the
+  management application, while the users portal is a separate captive-portal
+  login whose RADIUS accounts are created in the operators UI; and the default
+  operator password is replaced by the one the engine generates before the UI
+  answers.
+
+  == What the recipe supplies ==
+
+  The bundled schema (contrib/db/mariadb-daloradius.sql) creates exactly one
+  operator, `administrator` with the password `radius` (README.docker.md), so
+  a bare deploy leaves a documented, shared login. A one-shot `seed` service
+  runs the app's own entrypoint in migrate-only mode and then sets that
+  operator's password to the engine's, hashed with PHP's password_hash() the
+  way app/operators/library/operator_auth.php verifies it. It runs privately
+  (no published port) and the web service starts only after it succeeded, so
+  the shipped password is never live. The update is guarded: it only happens
+  while the stored value still verifies `radius`, so a password changed in the
+  operators UI is never reset by a redeploy, and a second run with the same
+  generated password changes nothing.
+
+  The MariaDB passwords and the FreeRADIUS shared secret are generated once
+  into ~/.panelalpha/daloradius/secrets.env by hooks/prepare.sh (0600) and read
+  by every service as an env file, so nothing is on a command line. The
+  operator login is the engine's `credentials:` block: it reaches the seed as
+  ~/.panelalpha/app-credentials.env, is returned by
+  GET /projects/{name}/app-credentials, and signs in at /login.php. It is
+  never written to disk by the app -- daloRADIUS stores only the hash.
+
+  The users portal (:80, app/users/) is not published: it authenticates
+  RADIUS users created in the operators UI (Management > Users), and is a
+  second application rather than this one's first screen. FreeRADIUS itself
+  runs on the compose network, so the operators UI's "Test User" maintenance
+  page and the accounting tables have a server to talk to.
+credentials:
+  login_path: /login.php
+  fields:
+    OPERATOR_USERNAME: {kind: username, value: administrator}
+    OPERATOR_PASSWORD: {kind: password}

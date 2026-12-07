@@ -1,0 +1,52 @@
+# Nextflux's own Caddyfile, with the bundled Miniflux beside it. The image the
+# repository's Dockerfile builds copies its Caddyfile over this path; this file
+# is mounted there instead.
+#
+# Upstream serves only /srv, because upstream's Nextflux talks to a Miniflux
+# server the operator already runs. Here the server is in the same stack, at
+# /miniflux on the same origin, so the preview needs no second hostname.
+:3000 {
+	# Nextflux keeps no accounts of its own: its login form asks for a Miniflux
+	# server URL, a username and a password, and reads the first from the query
+	# string (src/pages/LoginPage.jsx). That one is not for a visitor to guess —
+	# it is the server this preview runs — so the entry point hands it over and
+	# the two fields GO! shows, the generated username and password, are what a
+	# visitor types. An empty `serverUrl` is not an option: the form requires it
+	# and the client refuses a session without one (src/domain/auth/accounts.js).
+	# `username` cannot be handed over the same way: LoginPage only reads it
+	# beside a password in the query string, which would put the password in a
+	# URL and a browser history.
+	#
+	# GO! links the generated login at this recipe's `login_path`, /login, so a
+	# visitor who arrives there directly is sent back through the same door. The
+	# query check is what keeps this from redirecting its own target: a path
+	# matcher ignores the query string.
+	@bareLogin expression {path} == '/login' && !{http.request.uri.query}.contains('serverUrl=')
+	redir @bareLogin /login?serverUrl=%2Fminiflux 302
+
+	# Only the exact root: every other path is the SPA's.
+	@root path /
+	redir @root /login?serverUrl=%2Fminiflux 302
+
+	# Miniflux mounted at its own base path (BASE_URL=…/miniflux), which it
+	# strips itself, so the prefix is kept here.
+	handle /miniflux/* {
+		reverse_proxy miniflux:8080
+	}
+
+	handle {
+		root * /srv
+
+		route {
+			try_files {path} {path}/ /index.html
+
+			# Match the final file, including HTML served for deep app routes.
+			@pwa path /sw.js /*.webmanifest /index.html /
+			header @pwa Cache-Control "no-cache"
+			@manifest path /*.webmanifest
+			header @manifest Content-Type "application/manifest+json"
+
+			file_server
+		}
+	}
+}

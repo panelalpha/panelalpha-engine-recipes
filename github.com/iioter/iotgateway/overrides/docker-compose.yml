@@ -1,0 +1,66 @@
+# Compose-replace: there is no compose file to layer over — the repository ships
+# a Dockerfile that copies an `app/` folder a clone does not have. What runs is
+# the image files/Dockerfile builds from the project's published release, the
+# app's single SQLite database on a named volume, and the engine's login.
+services:
+  # One shot, no published port: set the engine's password on the admin the
+  # release ships (admin / iotgateway.net) while it still has it. It mounts the
+  # data volume first, so on a new project Docker populates it from the image.
+  seed:
+    build:
+      context: .
+      # Not `panelalpha.Dockerfile`: the engine reads a service building that
+      # name as its own generated compose file and refuses to detect the project
+      # as compose, so a deploy would fall through to the .NET strategy and
+      # compile the sources from a clone with no `app/` folder.
+      dockerfile: iotgateway.Dockerfile
+    # Built here once; the app runs this image rather than building it again.
+    image: iotgateway:local
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    env_file:
+      # IOTGATEWAY_ADMIN_USERNAME / IOTGATEWAY_ADMIN_PASSWORD, generated and
+      # kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - iotgateway-data:/app/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 256m
+
+  app:
+    image: iotgateway:local
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      TZ: Etc/UTC
+    volumes:
+      # SQLite, the schema WalkingTec.Mvvm seeds and the admin's login.
+      - iotgateway-data:/app/data
+    # The console. 1888 (MQTT) and 503 (Modbus slave) are not published.
+    ports:
+      - "518:518"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      # The image has no curl; plain HTTP over bash's /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/518 && printf 'GET /Login/Login HTTP/1.0\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once the login page answers.
+  ready:
+    image: iotgateway:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  iotgateway-data: {}

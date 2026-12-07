@@ -1,0 +1,78 @@
+# Compose-replace: the repository's docker-compose.yml is a workstation setup
+# (it builds from the checkout and mounts the data-protection keys, the logs and
+# the database out of it), so this recipe runs the published image of the current
+# release and keeps the state on named volumes:
+#   - the app reads the generated login from ~/.panelalpha/app-credentials.env
+#     (Authentication__Username / Authentication__Password)
+#   - it starts with a password of its own, never reported: the generated one
+#     plus a suffix. With no mail account in the database the app forces a
+#     password change on the first sign-in that matches the password it was
+#     configured with (Controllers/AuthController.cs sets MustChangePassword,
+#     Attributes/PasswordChangeRequiredAttribute.cs then redirects every page),
+#     and that page must never be what a GO! visitor meets.
+#   - a one-shot `seed` (files/panelalpha-seed.sh) gives the admin account the
+#     app created the generated password, once, privately (no published port);
+#     a database that already holds it is left alone
+services:
+  mailarchive-app:
+    image: s1t5/mailarchiver:2611.3.1
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    # Authentication__Username / Authentication__Password, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # The repository's compose keeps this internal database on the compose
+      # network, unpublished, with these credentials; appsettings.json ships
+      # the same string, set here so the login is not the only thing this file
+      # decides about the app's configuration.
+      ConnectionStrings__DefaultConnection: 'Host=postgres;Database=MailArchiver;Username=mailuser;Password=masterkey'
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'export Authentication__Password="$${Authentication__Password}-panelalpha-setup"; exec dotnet MailArchiver.dll'
+    volumes:
+      - mailarchive-keys:/app/DataProtection-Keys
+      - mailarchive-logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: MailArchiver
+      POSTGRES_USER: mailuser
+      POSTGRES_PASSWORD: masterkey
+    volumes:
+      - mailarchive-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mailuser -d MailArchiver"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  seed:
+    image: postgres:17-alpine
+    restart: "no"
+    command: ["/bin/sh", "/panelalpha-seed.sh"]
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      PGHOST: postgres
+      PGDATABASE: MailArchiver
+      PGUSER: mailuser
+      PGPASSWORD: masterkey
+    volumes:
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  mailarchive-db: {}
+  mailarchive-keys: {}
+  mailarchive-logs: {}

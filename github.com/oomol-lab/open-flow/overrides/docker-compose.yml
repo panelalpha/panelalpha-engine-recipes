@@ -1,0 +1,50 @@
+# Compose-replace: the repository's docker-compose.yml runs
+# ghcr.io/oomol-lab/open-flow:${OPEN_FLOW_IMAGE_TAG:-latest} with no
+# authentication configured, so an account came up unclaimed: Workbench showed
+# the one-time setup screen, and the setup code went to a log nobody reads.
+# This runs the pinned release with the Operator token the engine generates
+# (see panelalpha.yaml), on the same named volume, under the same
+# stop_grace_period -- Server drains Runs and closes SQLite on SIGTERM and
+# needs more than its in-process 30 second deadline.
+services:
+  open-flow:
+    image: ghcr.io/oomol-lab/open-flow:v0.1.0
+    restart: unless-stopped
+    env_file:
+      # OPEN_FLOW_TOKEN=<generated>, written by the engine on every deploy.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      OPEN_FLOW_LOG_LEVEL: info
+    volumes:
+      - open-flow-data:/data/open-flow
+    ports:
+      - '3000:3000'
+    stop_grace_period: 45s
+    mem_limit: 1024m
+
+  # `docker compose up -d` runs without --wait, so nothing would hold it until
+  # Server answers; the image's own HEALTHCHECK only reports. `wait` polls the
+  # liveness endpoint (which needs no credential) and `ready` waits on it
+  # succeeding, so the deploy is finished only once Workbench is served.
+  wait:
+    image: docker.io/library/alpine:3
+    restart: 'no'
+    entrypoint:
+      - /bin/sh
+      - -c
+      - for i in $$(seq 1 90); do wget -q -O /dev/null http://open-flow:3000/healthz && exit 0; sleep 2; done; exit 1
+    depends_on:
+      - open-flow
+    mem_limit: 32m
+
+  ready:
+    image: docker.io/library/alpine:3
+    restart: 'no'
+    entrypoint: ['/bin/sh', '-c', 'exit 0']
+    depends_on:
+      wait:
+        condition: service_completed_successfully
+    mem_limit: 32m
+
+volumes:
+  open-flow-data: {}

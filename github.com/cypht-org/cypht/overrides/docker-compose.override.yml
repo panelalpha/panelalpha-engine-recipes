@@ -1,0 +1,19 @@
+# ~/.panelalpha is private to the account, so the app container is given only
+# the directories Cypht writes into (attachments, and the settings directory its
+# file mode would use) and the engine's login file on its own, read-only. Never
+# the whole directory: the engine keeps other projects' state and the account's
+# own copies of secrets there.
+#
+# hooks/prepare.sh creates both bind sources as the account before compose runs;
+# a missing source would be created by Docker as root and Cypht, which runs as
+# the account, could not write into it.
+#
+# Layered over the compose file the php strategy generates, which is right about
+# the app: the shared PHP base image, ~/project at /app, the account's uid,
+# Apache on 8000, the staged entrypoint, `env_file: .env` and the account's
+# DB_* variables in `environment:`.
+services:
+  app:
+    volumes:
+      - '../.panelalpha/cypht:/pa-data/cypht'
+      - '../.panelalpha/app-credentials.env:/pa-data/app-credentials.env:ro'

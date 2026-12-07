@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Agentic Resource Registry (until recently Observal) is a self-hosted registry
+  for coding-agent resources -- skills, agents files, MCP clients, prompts and
+  sandboxes -- with review gates, a session/usage insight store and an ARD
+  discovery API. It is not one process: a Python (FastAPI) API, an arq worker,
+  PostgreSQL, ClickHouse, Redis, a Vite single-page app served by nginx and a
+  small nginx load balancer that puts /api/ and the SPA on one origin. Both
+  compose files live in docker/ and build both images from source (a Vite build
+  of a large pnpm monorepo, and a uv install of the server), so this recipe runs
+  the published images of the current release, 1.17.1, from
+  ghcr.io/agenticresourceregistry/ and keeps the repository's service topology.
+
+  == Why a login has to be seeded ==
+
+  A fresh stack serves a login page and no way for a visitor to get past it.
+  Self-registration is off by default (dynamic_settings.py:
+  "auth.self_registration_enabled": "false") and POST /api/v1/auth/register
+  answers 403; the web app has no first-run form -- POST /api/v1/auth/init
+  exists for the CLI and has no page; and the only accounts a stock deploy has
+  are the four DEMO_* ones the API seeds on first start, with the passwords
+  published in .env.example (super-changeme and friends). That is exactly the
+  case where the engine generates the login.
+
+  == How this recipe gets the first administrator ==
+
+  The DEMO_* variables are left unset, so nothing is seeded, and a one-shot
+  `seed` service creates the first administrator through the app's own
+  POST /api/v1/auth/init with the login the engine generates (`credentials:`
+  below: e-mail admin@example.com and a 24-character password with a symbol,
+  which the app's password policy requires, written to
+  ~/.panelalpha/app-credentials.env). `seed` has no published port, reads
+  /readyz before it acts and does nothing when an account already exists, so a
+  redeploy neither re-creates the admin nor resets a password the owner changed
+  later. The load balancer publishes its port only after `seed` has exited, so
+  /api/v1/auth/init is never reachable by the first visitor. Sign-up stays
+  closed; an admin adds the rest under Admin > Users.
+
+  == What the stack runs on ==
+
+  PostgreSQL 18 (pgdata), ClickHouse 26.6 (chdata), Redis 8 (redisdata) and the
+  API's JWT keys and migration artifacts (apidata) on named volumes, so a
+  redeploy keeps the registry. SECRET_KEY, the PostgreSQL password and the
+  ClickHouse password are generated once per account by hooks/prepare.sh into
+  ~/.panelalpha/observal/observal.env (0600) -- ~/project is emptied by every
+  deploy and the engine republishes a checkout's .env as world-readable
+  .env.default, so no secret can live there. The datastores publish no port:
+  only the load balancer does, on 8080, and the engine's proxy routes the
+  domain to it. The optional Prometheus/Grafana overlay is not run.
+
+  Upstream's own setup guide names ClickHouse as the memory consumer, so every
+  service has a mem_limit sized for the account's 4 GB. The first boot runs the
+  Alembic set and the ClickHouse migrations (observal-init), then the API; a
+  cold deploy of this recipe on a 4 GB account measured 3m42s end to end -- 63s
+  of it loading images into the account and 84s from "Starting application" to
+  the first answer, with nothing built. The seed's own container is the last
+  thing before the port opens and costs a second.
+# A recipe that describes a manifest of its own needs an id; extending the
+# shipped compose platform with an id of its own is what keeps this one from
+# resolving back to that platform's manifest downstream (see market-radar).
+id: agenticresourceregistry
+extends: compose
+# The load balancer is the only service that publishes a port; stating it keeps
+# the routed port out of the compose scan's guessing.
+port: 8080
+credentials:
+  login_path: /login
+  fields:
+    OBSERVAL_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    OBSERVAL_ADMIN_PASSWORD: {kind: password, symbol: true}

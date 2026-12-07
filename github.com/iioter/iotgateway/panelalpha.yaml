@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  IoTGateway is a .NET industrial IoT gateway: an ASP.NET Core (WalkingTec.Mvvm)
+  web console on :518 with a built-in MQTT server on :1888 and a Modbus slave on
+  :503, over SQLite (./data/iotgateway.db) and a plugin folder of device
+  drivers. The repository's own Dockerfile only copies a prebuilt `app/` folder
+  — a published release archive that is not in the repository (`.gitignore`) —
+  so a plain deploy fails on the missing build context. This recipe builds the
+  same image from the project's own published archive for the current release,
+  v3.0.1 (its self-contained net8.0 linux-x64 publish, which is what the
+  repository's Dockerfile is written for), and keeps the database on a named
+  volume. The release's archive carries `data/iotgateway.db`, the schema
+  WalkingTec.Mvvm seeds with roles, menus and the admin `admin` /
+  `iotgateway.net` that the README also documents for the public demo.
+
+  That login is the same on every installation, so the engine generates a
+  password instead (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env and returned by GET
+  /projects/{name}/app-credentials). A one-shot `seed` service runs the image
+  privately (no published port) against the same volume before the app starts
+  and sets that password on the built-in admin — only while it still holds the
+  shipped default, so a password changed later is never overwritten; it only
+  reports when the login it was given is already in place. It also restores the
+  shipped database when the volume is empty. The app service publishes its port
+  only after the seed has finished, and a `ready` gate makes `compose up -d`
+  return once the login page answers. There is no way for a visitor to create a
+  user: the login page's register link is commented out in
+  Views/Login/Login.cshtml, and the hidden /Login/Reg page it was pointing at
+  creates an account with no role, so it lands on an empty console.
+credentials:
+  login_path: /Login/Login
+  fields:
+    IOTGATEWAY_ADMIN_USERNAME: {kind: username, value: admin}
+    IOTGATEWAY_ADMIN_PASSWORD: {kind: password}

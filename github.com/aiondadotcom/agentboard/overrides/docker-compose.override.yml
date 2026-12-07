@@ -1,0 +1,52 @@
+# Layers over the compose file the node platform generates (the image built
+# from panelalpha.Dockerfile, the app on :3000 with HOST=0.0.0.0):
+#   - ADMIN_API_KEY is the app's whole login, and with no way to create a user
+#     in the browser the engine generates it. The app reads it on every start
+#     and writes it to SQLite, so it is the key the login page accepts after a
+#     redeploy too.
+#   - the SQLite file lives on a named volume, not in the image the next deploy
+#     rebuilds, so boards and tickets survive one.
+#   - PUBLIC_URL is the origin the app puts in HTML-draft preview links.
+#   - a healthcheck plus the no-op `ready` service, so `up -d` returns only
+#     once the server answers (AppLauncher probes right after it returns).
+services:
+  app:
+    env_file:
+      # ADMIN_API_KEY=<generated>, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      DB_PATH: /app/data/agentboard.db
+      PUBLIC_URL: ${PA_PUBLIC_URL}
+    volumes:
+      - agentboard-data:/app/data
+    healthcheck:
+      # The node base image has no curl and no wget: node's own fetch is the
+      # client. /login.html is public and static, so a 200 says the process is
+      # up and Express is serving public/.
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/login.html')
+          .then((r) => process.exit(r.ok ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+
+  # Does nothing and exits 0. Compose does not wait for a healthcheck by
+  # itself, but it does block on a `depends_on` health condition, so this is
+  # what holds `up -d` until the app answers.
+  ready:
+    image: alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  agentboard-data: {}

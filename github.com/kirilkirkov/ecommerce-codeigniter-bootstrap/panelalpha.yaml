@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Ecommerce-CodeIgniter-Bootstrap is a small multi-vendor shop: a CodeIgniter 3
+  storefront and its administration panel, the whole application at the
+  repository root (index.php, application/, assets/, system/ committed — no
+  Composer manifest, no npm build, no vendor directory to resolve). Detection
+  reads it as `php-plain` on the `php` strategy and serves the root, which is
+  right; what a bare deploy gets wrong is that the application is not installed
+  yet.
+
+  **`index.php` sends every request to `/installation.php` until it can see a
+  database.** Before CodeIgniter bootstraps, index.php:300-357 reads
+  application/config/database.php, connects to MySQL, checks for the
+  `active_pages` table and redirects to the installer when any of that fails.
+  A fresh clone's database.php carries the author's local `localhost / root /
+  toor / shop`, so on our MySQL server there is nothing to connect to and the
+  deploy serves an installer to the internet. `database: mysql` gives the
+  account a real database on its own MySQL server; the deploy still has to
+  write database.php and load database.sql, which is what
+  files/panelalpha-setup.php does on the `install` and `upgrade` stages, before
+  Apache binds.
+
+  **`installation.php` is a first-visitor-wins installer, and it publishes the
+  database password.** Its GET page renders `application/config/database.php`'s
+  own values into the form, `value="<?php echo h($prefill['password']) ?>"` —
+  the account's MySQL password printed into HTML for anyone who asks. It has no
+  authentication and no lock of its own. It is removed from the checkout by
+  hooks/prepare.sh on every deploy (the checkout is re-cloned each time, so a
+  one-off deletion would come back) after panelalpha-setup.php has done its
+  three jobs from the deploy instead.
+
+  **The shipped administrator is `admin` / `admin123`, printed in the
+  README.** database.sql:266-267 seeds that bcrypt hash. This recipe declares
+  the login the engine generates (`credentials:` below: username `admin`, a
+  generated password, login_path `/admin`, written to
+  ~/.panelalpha/app-credentials.env and returned by
+  GET /projects/{name}/app-credentials), and the install sets that hash only in
+  the run that imports the dump. An existing installation is left alone — a
+  password the owner changes later in the admin panel is never overwritten.
+
+  **A redeploy re-clones the checkout**, so database.php, installed.lock and
+  installation.php are all gone again and the setup script is registered on
+  `upgrade` as well. It only rewrites the two files; database.sql is imported
+  exactly once, guarded by the schema itself (`active_pages` plus `keys`, the
+  last table the dump creates), so orders, products, vendors and accounts stay
+  in the account's MySQL database.
+
+  Vendor self-registration at /vendor/register is the application's own
+  feature, open by design (database.sql:322 seeds requireVendorApproval = 0),
+  and is left as it is: a visitor registers a vendor account and is signed
+  into the vendor dashboard. The administrator account this recipe creates is
+  the shop's, not a vendor's.
+label: Ecommerce CodeIgniter Bootstrap
+extends: php-plain
+# A database on the account's own MySQL server — in the panel, in phpMyAdmin,
+# backed up with the account, and untouched by the redeploy that empties
+# ~/project. The application speaks mysqli only.
+database: mysql
+commands:
+  # No `id:` — a stale detection cache drops every stage command of a recipe
+  # that carries one. Declaring `commands:` replaces what php-plain declared,
+  # which is `commands: {}` (nothing to lose; the checkout has no Composer
+  # manifest).
+  - stage:
+      - install
+      - upgrade
+    description: >-
+      Writes application/config/database.php from the DB_* variables the engine
+      set, imports database.sql into the empty database once, sets the
+      administrator's password to the generated one in that same run, and
+      writes the installed.lock that keeps index.php from redirecting to the
+      installer. Idempotent: on a redeploy the schema is already there and only
+      the two files are rewritten.
+    run: 'php panelalpha-setup.php'
+    timeout: 300
+credentials:
+  login_path: /admin
+  fields:
+    ECOMMERCE_ADMIN_USERNAME: {kind: username, value: admin}
+    ECOMMERCE_ADMIN_PASSWORD: {kind: password}

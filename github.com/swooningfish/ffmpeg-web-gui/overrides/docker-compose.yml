@@ -1,0 +1,60 @@
+# Compose-replace: the repository's docker-compose.yml builds its `test` stage,
+# which bakes the public password `test-password` into config.local.php, and
+# publishes on 127.0.0.1:8080 only. This runs the `production` stage of the
+# same docker/Dockerfile (Apache + mod_php + ffmpeg + pcntl), with no password
+# in the image at all: the login the engine generated is handed to the app
+# service as FFMPEG_GUI_PASSWORD and hashed by docker/panelalpha-password.sh
+# before Apache starts (see panelalpha.yaml).
+services:
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      # `production` stops before the `test` stage's public password is added.
+      target: production
+    image: ffmpeg-web-gui:panelalpha
+    restart: unless-stopped
+    # The app's own command, in place of the image's plain apache2-foreground:
+    # bcrypt hash from FFMPEG_GUI_PASSWORD, then exec apache2-foreground.
+    command: ["/bin/sh", "/var/www/html/docker/panelalpha-password.sh"]
+    # FFMPEG_GUI_PASSWORD, generated and kept by the engine (0600).
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # The app deletes finished conversions this many days after they finish.
+      FFMPEG_GUI_JOB_RETENTION_DAYS: "7"
+    ports:
+      - "8080:80"
+    # Uploads, conversions, logs and the job queue survive a redeploy, which
+    # re-clones ~/project.
+    volumes:
+      - upload:/var/www/html/upload
+      - converted:/var/www/html/converted
+      - logs:/var/www/html/logs
+      - jobs:/var/www/html/jobs
+    mem_limit: 768m
+
+  # The queue's only consumer: without it an upload sits `queued` forever. Same
+  # image, same volumes, no password (it never loads a session).
+  worker:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      target: production
+    image: ffmpeg-web-gui:panelalpha
+    restart: unless-stopped
+    command: ["php", "/var/www/html/src/worker.php"]
+    user: www-data
+    init: true
+    volumes:
+      - upload:/var/www/html/upload
+      - converted:/var/www/html/converted
+      - logs:/var/www/html/logs
+      - jobs:/var/www/html/jobs
+    mem_limit: 1g
+
+volumes:
+  upload: {}
+  converted: {}
+  logs: {}
+  jobs: {}

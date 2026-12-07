@@ -1,0 +1,24 @@
+# Layers over the compose file the dockerfile strategy generates (service
+# `app`, built from core/Dockerfile).
+services:
+  app:
+    # QuestDB takes an exclusive lock on its database directory
+    # (db/tables.d.lock), so a zero-downtime redeploy's second copy beside the
+    # running one dies with `cannot lock table name registry file` and the
+    # redeploy fails with the old version still serving. A named container
+    # exists only once, which makes the engine redeploy in place instead
+    # (NextGeneration::sideBySideRefusal()): a short restart, one writer.
+    container_name: questdb
+    # QDB_HTTP_USER / QDB_HTTP_PASSWORD, generated and kept by the engine: the
+    # console and the REST API need them, so the server reads them as its own
+    # environment overrides.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      # The image keeps everything (db/, conf/, the WAL) under its working
+      # directory and declares no VOLUME, so without this a redeploy would
+      # start with an empty database.
+      - questdb-data:/var/lib/questdb
+
+volumes:
+  questdb-data:

@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Packistry is a self-hosted Composer repository: a Laravel JSON API behind a
+  React SPA, served by RoadRunner on :80 with a queue worker beside it, SQLite
+  and the imported package archives in /data. The repository's
+  docker-compose.yml is the maintainer's workstation stack -- the image built
+  only to its `base` stage, `~/project` bind-mounted into it, `php artisan
+  serve` and a MySQL publishing 3306 -- so this recipe runs the published
+  ghcr.io/packistry/packistry image of the current release, 0.9.3, with the
+  image's own setup.sh (config cache, migrations, supervisord: RoadRunner and
+  two queue workers) and its /data directory on a named volume.
+
+  Packistry has no browser sign-up: the login page offers an e-mail and a
+  password and nothing else, and the only way to make the first account is
+  `php artisan add:user` on the command line (or an authenticated admin's
+  POST /api/users, which needs an account already). A fresh deploy is
+  therefore a login page with nothing behind it. A one-shot `seed` service
+  runs the same image privately (no published port) against the same volume
+  -- migrations, then the app's own App\Actions\Users\StoreUser action with
+  role admin, the code path add:user runs -- with the login the engine
+  generates (`credentials:` below: e-mail admin@packistry.local and a
+  password, written to ~/.panelalpha/app-credentials.env); the app service
+  publishes its port only after that. On a volume that already has users the
+  seed only says so, and a password changed in the UI is never reset.
+
+  Sign in at /login with the e-mail and the password; the SPA's dashboard then
+  answers at /. Repositories, sources and further users are created by that
+  admin. APP_KEY is generated once by the prepare hook into
+  ~/.panelalpha/packistry/env, because the container has no .env and
+  ~/project is emptied on every deploy.
+credentials:
+  login_path: /login
+  fields:
+    PACKISTRY_ADMIN_EMAIL: {kind: email, value: admin@packistry.local}
+    PACKISTRY_ADMIN_PASSWORD: {kind: password}

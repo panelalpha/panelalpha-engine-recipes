@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Bichon, an email archiving server (Rust) that pulls mail from IMAP accounts,
+  indexes it for full-text search and serves a web UI. The repository's
+  docker/Dockerfile only packages binaries that CI builds, and the Rust recipe
+  cannot build it either (the server crate builds the web frontend with pnpm in
+  build.rs), so this recipe runs the published rustmailer/bichon image of the
+  current release (2.0.3) on port 15630 with /data on a named volume.
+  BICHON_ENCRYPT_PASSWORD (encrypts stored IMAP passwords and OAuth tokens; the
+  server refuses to start without it) is generated once by hooks/prepare.sh
+  into ~/.panelalpha/bichon/app.env.
+
+  Bichon has no sign-up: it ships one administrator (username `admin`) created
+  at first start with the published default password `admin@bichon`, and the
+  WebUI offers no way to create an account. `credentials:` below declares that
+  username and a password the engine generates and keeps; a one-shot `seed`
+  service signs in with the shipped default through POST /api/login and sets
+  the generated password on that administrator with POST /api/v1/users/<id>,
+  before the deploy is reported, so the login under /sign-in is the engine's
+  own. On a redeploy the generated password is tried first, so the seed changes
+  nothing; a password changed in the app afterwards is never overwritten. The
+  login is returned by GET /projects/{name}/app-credentials.
+credentials:
+  login_path: /sign-in
+  fields:
+    BICHON_ADMIN_USERNAME: {kind: username, value: admin}
+    BICHON_ADMIN_PASSWORD: {kind: password}

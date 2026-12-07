@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  OpenObserve, an observability platform for logs, metrics and traces (Rust
+  server with an embedded Vue UI on port 5080). The repository has no compose
+  file, and its Dockerfiles build the UI with npm and then the server from
+  about 1.5 million lines of Rust in CI. Detection reads Cargo.toml as `rust`,
+  and that build does not fit a deploy: rustc runs the engine's 8 GB build
+  container out of memory on the `infra` or `search` crate, or, when memory
+  holds, the step passes the 60-minute limit. This recipe runs upstream's
+  published image of the current release,
+  public.ecr.aws/zinclabs/openobserve:v0.92.2, as one local-mode node with
+  /data (SQLite metadata, WAL and the stored data) on a named volume that
+  survives redeploys. A `ready` gate makes the deploy finish only once
+  /healthz answers.
+
+  OpenObserve will not start without a root user, so the engine generates it
+  (`credentials:` below, returned by GET /projects/{name}/app-credentials)
+  and the container reads it as ZO_ROOT_USER_EMAIL / ZO_ROOT_USER_PASSWORD.
+  The address is fixed and lower case, as OpenObserve's e-mail check demands,
+  and the password has a symbol, as its password policy demands. The root
+  user is created only on the first start: a password changed later in
+  OpenObserve is kept.
+credentials:
+  login_path: /web/login
+  fields:
+    ZO_ROOT_USER_EMAIL: {kind: email, value: admin@example.com}
+    ZO_ROOT_USER_PASSWORD: {kind: password, symbol: true}

@@ -1,0 +1,77 @@
+# Compose-replace: the repository's docker/Dockerfile builds the Quasar
+# frontend, a venv and TVHeadend's dependencies from source, and the repository
+# carries no compose file at its root to deploy from. This runs the published
+# image of the current release with upstream's AIO layout (docs/docs/
+# compose-files/docker-compose.aio.yml): one container holding the Quart API
+# and SPA on :9985, PostgreSQL under /config/.postgres and TVHeadend.
+#
+# The login is the engine's (`credentials:` in panelalpha.yaml): the `seed`
+# service writes the generated admin password into the app's own settings file
+# before the app starts, and the app creates its single `admin` account with it
+# the first time somebody signs in. There is no sign-up page in Headendarr.
+services:
+  # One-shot, no published port, no network of its own. The app's entrypoint
+  # does its root setup (it chowns /config for the runtime user) and then runs
+  # our script instead of the migrations, so this never touches the database.
+  seed:
+    image: docker.io/josh5/headendarr:2.0.1
+    restart: "no"
+    command: ["/bin/sh", "/panelalpha-seed.sh"]
+    # HEADENDARR_ADMIN_USERNAME / HEADENDARR_ADMIN_PASSWORD, generated and kept
+    # by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - headendarr-config:/config
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  headendarr:
+    image: docker.io/josh5/headendarr:2.0.1
+    restart: unless-stopped
+    # PostgreSQL and TVHeadend run in this container; the entrypoint traps TERM
+    # and stops them, so give it room to.
+    stop_grace_period: 30s
+    environment:
+      TZ: Etc/UTC
+      # The runtime user the entrypoint chowns /config and the media volumes to.
+      PUID: "1000"
+      PGID: "1000"
+    volumes:
+      # settings.yml, the PostgreSQL cluster (/config/.postgres) and the
+      # TVHeadend config all live here; it is the app's state.
+      - headendarr-config:/config
+      - headendarr-recordings:/recordings
+      - headendarr-timeshift:/timeshift
+      - headendarr-library:/library
+    ports:
+      - "9985:9985"
+    # /tic-api/auth/options is answered by the Quart API behind nginx, so a 200
+    # proves the migrations ran and the app is serving - not just that nginx
+    # bound. The first boot initialises PostgreSQL, so the window is wide.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9985/tic-api/auth/options"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 2g
+
+  # No-op gate: `compose up -d` returns only once Headendarr answers.
+  ready:
+    image: docker.io/library/alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      headendarr:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  headendarr-config: {}
+  headendarr-recordings: {}
+  headendarr-timeshift: {}
+  headendarr-library: {}

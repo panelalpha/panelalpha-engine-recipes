@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  SOLECTRUS, a photovoltaic dashboard (Rails): generation, consumption,
+  battery and grid, read from InfluxDB, with PostgreSQL for settings and
+  summaries and Redis as cache. It shows only what collectors (hardware
+  adapters) write to InfluxDB and ships no demo mode.
+
+  A plain deploy runs the repository as a bare Rails app with no database
+  beside it, and the release step fails: "ActiveRecord::DatabaseConnectionError
+  ... username: postgres".
+
+  OFFICIAL IMAGE, COMPOSE-REPLACE. This recipe is upstream's hosting stack
+  (solectrus/hosting, guide/external-server) on the released image
+  ghcr.io/solectrus/solectrus:1.3.6 with postgres:18.7-alpine,
+  redis:7.4.12-alpine and influxdb:2.10.1-alpine on named volumes. The image's
+  entrypoint waits for the three and runs db:prepare. InfluxDB is set up by a
+  one-shot service (files/panelalpha/influx-setup.sh) that asks until InfluxDB
+  takes it: the image's own DOCKER_INFLUXDB_INIT_MODE asks right after the
+  first ping, got "503 Service Unavailable" while the metadata migrations still
+  ran on Engine #4 and wiped its data directory in a loop. The database
+  password, the InfluxDB password and admin token and SECRET_KEY_BASE are
+  generated once into ~/.panelalpha/solectrus by hooks/prepare.sh. FORCE_SSL is
+  on (assume_ssl behind the engine's TLS) and APP_HOST is the site's host.
+
+  DEMO DATA. A demo-data service (files/panelalpha/demo-data.sh, the influxdb
+  image's CLI and awk) writes a made-up 10 kWp system with a 10 kWh battery,
+  grid, outdoor temperature and forecasts into its own bucket `demo`: the 60
+  days before the first deploy at 5-minute steps, then live values every 10 s
+  and the next three days' forecast every hour. The app reads that bucket, with
+  the installation date set to its first day, so the dashboard, its charts and
+  the live view show something from the first visit. The project env var
+  SOLECTRUS_DEMO_DATA=false stops it and points the app at the bucket
+  `solectrus` (the demo bucket is left as it is, never mixed with real data).
+
+  The dashboard is public, as upstream's; settings need the admin login
+  (/login, the username is always `admin`), whose password is the engine's
+  (`credentials:` below, ADMIN_PASSWORD). A `ready` gate holds the deploy
+  until /up answers.
+credentials:
+  login_path: /login
+  fields:
+    # Not read by the app: SOLECTRUS's admin username is always `admin`.
+    ADMIN_USERNAME: {kind: username, value: admin}
+    ADMIN_PASSWORD: {kind: password}

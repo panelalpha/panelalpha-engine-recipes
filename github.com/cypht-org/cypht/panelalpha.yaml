@@ -1,0 +1,133 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Cypht is a webmail client: IMAP/SMTP, JMAP, Exchange (EWS) and feeds in one
+  view, built out of module sets. PHP, no framework, served by Apache on the
+  engine's shared `panelalpha/php` base from the build its own configuration
+  compiler writes (`site/`). Detection read the checkout correctly -- composer.json
+  and no artisan, so the `php` strategy, `composer install` on the host -- and the
+  plain deploy served a login form with nothing behind it: `AUTH_TYPE=DB` is this
+  ref's default, the login form is at `/`, and no visitor can make an account.
+
+  **Why there is nothing to sign in with.** Cypht has no registration. The only
+  account-creation paths are the CLI (`scripts/create_account.php`, wrapped by
+  `scripts/install.php`'s wizard) and the *admin's* own Accounts page
+  (`modules/account/modules.php`: `Hm_Handler_process_create_account` returns at
+  `if (!$this->session->is_admin())`), which needs a signed-in administrator
+  before it can create anyone. `database/mysql_schema.sql` seeds no user at all.
+  So a fresh deploy is a login page whose every attempt fails, which is the
+  `login-missing` verdict this recipe exists to fix. (GO!'s copy of the
+  repository also carries `install.php.disabled` and no web-route to
+  `lib/web_installer.php`, so there is no first-visitor-wins wizard to close
+  either -- and this recipe's account is created by the engine, not by whoever
+  loads the page first.)
+
+  **The account is the engine's, made with Cypht's own API.** The login is
+  generated once per project (`credentials:` below; GET
+  /projects/{name}/app-credentials, MCP app_credentials_get, and
+  ~/.panelalpha/app-credentials.env before every deploy) and the install/upgrade
+  command creates it with `create_user_account()` -- the same function
+  `scripts/create_account.php` calls, so the hash is Cypht's
+  `Hm_Auth_DB`/`Hm_Crypt` one. It is idempotent by construction: that function
+  returns "User 'x' already exists. Skipping creation..." before it writes
+  anything, so a redeploy never touches a password the owner has since changed.
+  files/panelalpha/cypht-admin.php is the caller; the password never reaches an
+  argv.
+
+  **The database is the account's own** (`database: mysql`), which survives the
+  redeploy that empties ~/project and appears in the panel and in phpMyAdmin.
+  Cypht uses a database for three things and all three are switched to it
+  (AUTH_TYPE, SESSION_TYPE, USER_CONFIG_TYPE), so the users, the sessions and
+  every user setting live in it rather than in files under a container or in the
+  checkout; the only thing left on disk is ATTACHMENT_DIR, which the compose
+  override mounts onto ~/.panelalpha/cypht (the home survives, the checkout does
+  not). `scripts/setup_database.php` creates the schema and replays the
+  migrations when the database is already there, so it runs on every deploy.
+
+  **Cypht's `.env` names the connection differently from the engine.** The
+  engine hands a PHP app DB_HOST, DB_PORT, DB_DATABASE, DB_USERNAME,
+  DB_PASSWORD; Cypht reads DB_HOST, DB_PORT but DB_NAME, DB_USER, DB_PASS. The
+  trio it alone uses is exported into the entrypoint's own shell from the
+  engine's variables, before Apache is exec'd (the same mechanism Matomo's
+  recipe uses), so nothing has to be written into a file and no stale
+  `.env.example` value can outrank it: a real environment variable wins over
+  Symfony Dotenv's load of `.env`, which is what Cypht uses per request.
+
+  **`site/`, not the checkout, is the document root.** `scripts/config_gen.php`
+  compiles the module lists into `site/index.php` plus the bundled CSS/JS and
+  copies each module's assets beside it; upstream's own container serves exactly
+  that directory. Serving the repository root instead puts `composer.json`,
+  `vendor/`, `lib/`, `scripts/` and `.env` one GET away (the engine's vhost
+  denies dotfiles and Cypht ships a root .htaccess, but neither is the whole
+  tree), so `docroot: site` and the compile runs in the install/upgrade stage,
+  before Apache binds -- which is also why the document root may not exist yet
+  when the image is built.
+
+  **The repository's own compose file is a development stack.**
+  `docker-compose.dev.yaml` is "for development, not production" in its own
+  header: it builds docker/Dockerfile, publishes MariaDB on 3306, bind-mounts
+  the source for live editing and sets AUTH_USERNAME=admin / AUTH_PASSWORD=admin
+  for the image's entrypoint. hooks/prepare.sh moves it (and any other
+  docker-compose.*.yaml) out of the checkout before detection, so the php
+  strategy does not adopt its mariadb as a sidecar and the account gets one
+  database instead of two.
+
+  Port alignment does not apply: this is a PHP/Apache app on the standard
+  engine port, served on 8000.
+extends: php
+docroot: site
+database: mysql
+env:
+  # Cypht's three uses for a database, stated rather than inherited from
+  # .env.example (which asks for PHP sessions and file user settings).
+  AUTH_TYPE: DB
+  SESSION_TYPE: DB
+  USER_CONFIG_TYPE: DB
+  DB_DRIVER: mysql
+  DB_CONNECTION_TYPE: host
+  # .env.example ships both as true, pointing at 127.0.0.1 where this account
+  # has neither. Cypht survives an unreachable cache, but the connect attempt is
+  # on the login path.
+  ENABLE_REDIS: "false"
+  ENABLE_MEMCACHED: "false"
+  # The only state Cypht keeps outside the database. Mounted by
+  # overrides/docker-compose.override.yml; ~/.panelalpha survives a redeploy,
+  # ~/project does not.
+  ATTACHMENT_DIR: /pa-data/cypht/attachments
+  USER_SETTINGS_DIR: /pa-data/cypht/users
+commands:
+  # Cypht spells the connection DB_NAME/DB_USER/DB_PASS; the engine hands the
+  # app DB_DATABASE/DB_USERNAME/DB_PASSWORD. Exported into the entrypoint's own
+  # shell, which is the one Apache inherits, and before the commands below and
+  # the serve line that follow it in the same script.
+  - id: cypht-database-env
+    stage:
+      - install
+      - upgrade
+      - start
+    description: >-
+      Cypht's own spelling of the account's database credentials, exported from
+      the engine's variables before anything connects. Start stage as well:
+      it is the first line of every boot, and the login form's Dotenv load never
+      overrides a real environment variable.
+    run: 'DB_NAME="$DB_DATABASE"; DB_USER="$DB_USERNAME"; DB_PASS="${DB_PASSWORD:-}"; export DB_NAME DB_USER DB_PASS'
+  - id: cypht-setup
+    stage:
+      - install
+      - upgrade
+    timeout: 300
+    description: >-
+      Schema (or its migrations) from database/mysql_schema.sql, then the admin
+      account from the engine's generated login -- created only when it is
+      absent, so a changed password is never overwritten -- then the site/
+      compile, all before Apache binds. Idempotent on every redeploy.
+    run: 'sh panelalpha/cypht-setup.sh'
+credentials:
+  # The login form is the site root; Cypht's dispatcher answers `home` there and
+  # Hm_Output_login renders the form whenever no session is active.
+  login_path: /
+  # Where cypht-admin.php records the account it created, so an account whose
+  # stored record is lost keeps the password its database actually holds.
+  adopt_from: .panelalpha/cypht/admin.env
+  fields:
+    CYPHT_ADMIN_USER: {kind: username, value: admin}
+    CYPHT_ADMIN_PASSWORD: {kind: password}

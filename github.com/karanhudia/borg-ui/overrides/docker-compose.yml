@@ -1,0 +1,73 @@
+# Compose-replace: the repository's docker-compose.yml builds the image from
+# source (a Vite build plus a Python dependency install) and adds privileged
+# mode, the Docker socket and the host's / as /local, which a preview account
+# must not have. This runs the published image of the current release with:
+#   - /data (SQLite database, generated SECRET_KEY, SSH keys, Borg keyfiles)
+#     and the Borg cache on named volumes
+#   - the admin created and its first-login password change skipped by `seed`
+#     BEFORE the app publishes its port, so the generated login opens the
+#     dashboard instead of the "set a new password" card
+services:
+  # The image's own entrypoint (UID/GID, database upgrade, gunicorn) started in
+  # the background by the seed script, which signs in and clears the first-login
+  # password change, then exits; no published port.
+  seed:
+    image: ainullcode/borg-ui:2.4.11
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # INITIAL_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      PORT: "8081"
+      ENVIRONMENT: production
+      PUID: "1001"
+      PGID: "1001"
+      ENABLE_STARTUP_LICENSE_SYNC: "false"
+    volumes:
+      - borg_data:/data
+      - borg_cache:/home/borg/.cache/borg
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 768m
+
+  borg-ui:
+    image: ainullcode/borg-ui:2.4.11
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      PORT: "8081"
+      ENVIRONMENT: production
+      PUID: "1001"
+      PGID: "1001"
+      # Community plan, and no call to the activation service on startup.
+      ENABLE_STARTUP_LICENSE_SYNC: "false"
+    volumes:
+      - borg_data:/data
+      - borg_cache:/home/borg/.cache/borg
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8081/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Borg UI answers.
+  ready:
+    image: ainullcode/borg-ui:2.4.11
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      borg-ui:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  borg_data: {}
+  borg_cache: {}

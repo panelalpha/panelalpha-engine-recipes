@@ -1,0 +1,69 @@
+# Compose-replace: the repository's own deploy/docker-compose.yml runs the
+# published image with network_mode: host and NET_ADMIN, which a hosting
+# account does not get (the engine removes both). This runs the same release
+# image on the account's bridge network with the admin UI published on :16680,
+# and closes the first-run onboarding before the deploy finishes:
+#   - /etc/gately (account.json, settings, certificates, history) on a named
+#     volume, because every deploy re-clones ~/project
+#   - the account is created by the app itself from GATELY_INITIAL_PASSWORD in
+#     app-credentials.env the first time it starts on an empty volume
+#   - `seed` signs in with the generated login and dismisses the onboarding
+#     modal, so the first visitor gets the dashboard
+services:
+  gately:
+    image: ghcr.io/wangwanjie/gately:v0.7.0
+    restart: unless-stopped
+    # GATELY_ADMIN_USER=admin, GATELY_INITIAL_PASSWORD=<generated>, kept by the
+    # engine. The app reads the password only while creating the account.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      TZ: Etc/UTC
+      # Server-side language of the deploy log lines and the seed's messages;
+      # the UI follows the visitor's browser.
+      GATELY_LANG: en-US
+    volumes:
+      - gately_config:/etc/gately
+    ports:
+      - "16680:16680"
+    healthcheck:
+      # Public route (the login page asks it for third-party providers).
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:16680/api/login/providers"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 768m
+
+  # Signs in with the generated login and closes the first-run onboarding.
+  # Talks to the app over the compose network only; no published port, no
+  # access to the config volume. Exits 0 on a password changed in the app.
+  seed:
+    image: ghcr.io/wangwanjie/gately:v0.7.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+      # Read only, to tell a fresh install (onboardingPending) from an install
+      # whose password was changed in the app, when the login is refused.
+      - gately_config:/gately-config:ro
+    depends_on:
+      gately:
+        condition: service_healthy
+    mem_limit: 64m
+
+  # No-op gate: `compose up -d` returns only once the seed has finished, so the
+  # deploy's own health check never sees the onboarding modal.
+  ready:
+    image: ghcr.io/wangwanjie/gately:v0.7.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 16m
+
+volumes:
+  gately_config: {}

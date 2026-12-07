@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Flux Monitor is a system-monitoring dashboard (CPU, processes, ports,
+  firewall, logs, Docker, nginx) written for macOS. The site is a Next.js app
+  with `output: "standalone"`; the engine host-compiles it and serves
+  `.next/standalone/server.js` from a stock Node image on :3000. Everything the
+  app accumulates is configuration, not data: it holds nothing but
+  `config.json`, read from `CONFIG_PATH` (`src/lib/config.ts`), and the same
+  file is what it writes when settings are changed in its own Settings page.
+
+  With no `config.json` the app answers every sign-in with INVALID_CREDENTIALS:
+  the only accounts are the `users` array in that file
+  (`src/app/api/auth/login/route.ts`), and there is no way for a visitor to
+  create one -- no register/sign-up route or link anywhere in `src/app`, no
+  first-run admin form, no first-visitor-is-admin rule. Upstream's own
+  `deploy.sh` copies `config.example.json`, whose login is the published
+  `admin`/`password123`. So the engine generates the login instead
+  (`credentials:` below, returned by GET /projects/{name}/app-credentials), and
+  `hooks/prepare.sh` writes it into ~/.panelalpha/fluxmonitor/config.json, which
+  is mounted at /config and left alone once it exists, so a password changed in
+  Settings is never overwritten. The same hook writes a random `JWT_SECRET`
+  once into ~/.panelalpha/fluxmonitor/app.env (`src/lib/auth.ts` falls back to
+  a constant baked into the source, which would let anyone with this recipe
+  mint a session cookie for any deployment). ~/project is emptied every deploy,
+  so neither file may live there.
+
+  The dashboard's macOS-specific tabs (firewall, LaunchAgents) answer
+  `setup_required` on Linux; the monitoring tabs read the container's own
+  /proc. Sessions are an HttpOnly `token` cookie signed with JWT_SECRET, and
+  middleware.ts sends every `/dashboard` request without one to /login.
+credentials:
+  login_path: /login
+  fields:
+    FLUX_ADMIN_USERNAME: {kind: username, value: admin}
+    FLUX_ADMIN_PASSWORD: {kind: password}
+env:
+  # Absolute, inside the container: overrides/compose mounts
+  # ~/.panelalpha/fluxmonitor there. Without it the app looks for config.json
+  # in /app, which a redeploy wipes.
+  CONFIG_PATH: /config/config.json

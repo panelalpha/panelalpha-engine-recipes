@@ -1,0 +1,102 @@
+# Compose-replace: the repository's compose.yml is the right topology — Nextflux
+# in front of a Miniflux server and its Postgres — but it runs
+# `electh/nextflux:latest` rather than the checkout, publishes Miniflux on :80
+# as well, and hard-codes `admin` / `test123` for the admin Miniflux creates.
+# This runs the same three services from this checkout, with the pinned
+# releases the recipe describes, Miniflux reachable only through Nextflux's
+# Caddy, and the admin the engine generated.
+services:
+  # The repository's own Dockerfile: node builds the SPA, caddy:2-alpine serves
+  # /srv. The one thing added is panelalpha/Caddyfile, which the repository's
+  # file_server cannot do: a base path for the Miniflux server and the two
+  # login-form fields a visitor cannot know.
+  nextflux:
+    build:
+      context: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      # A single read-only file: a recipe injecting an artifact, not a
+      # workstation's live-reload mount.
+      - ./panelalpha/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      miniflux:
+        condition: service_healthy
+    healthcheck:
+      # Both halves: /login is the static bundle, /miniflux/healthcheck can only
+      # answer once Miniflux has migrated and can reach Postgres.
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null http://127.0.0.1:3000/login &&
+          wget -q -O /dev/null http://127.0.0.1:3000/miniflux/healthcheck
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    mem_limit: 256m
+
+  # The server Nextflux is a client for. No published port: it is reached
+  # through the Caddy above, at /miniflux.
+  miniflux:
+    image: docker.io/miniflux/miniflux:2.3.6
+    restart: unless-stopped
+    env_file:
+      # DATABASE_URL, with the role's password in it (hooks/prepare.sh).
+      - ../.panelalpha/nextflux/miniflux.env
+      # ADMIN_USERNAME=admin, ADMIN_PASSWORD=<generated>, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      RUN_MIGRATIONS: "1"
+      CREATE_ADMIN: "1"
+      BASE_URL: ${PA_PUBLIC_URL}/miniflux
+      LISTEN_ADDR: 0.0.0.0:8080
+      TZ: Etc/UTC
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/usr/bin/miniflux", "-healthcheck", "auto"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    mem_limit: 512m
+
+  db:
+    image: docker.io/library/postgres:17.12-alpine
+    restart: unless-stopped
+    # POSTGRES_PASSWORD only — written once into ~/.panelalpha/nextflux/,
+    # because ~/project is emptied before every clone and Postgres keeps the
+    # password it was initialised with.
+    env_file:
+      - ../.panelalpha/nextflux/miniflux.env
+    environment:
+      POSTGRES_USER: miniflux
+      POSTGRES_DB: miniflux
+      # Postgres refuses to initialise into a non-empty directory.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - miniflux-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U miniflux -d miniflux -q"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 20s
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once Nextflux answers and Miniflux
+  # has migrated behind it, so the deploy's own probe meets a working stack.
+  ready:
+    image: docker.io/library/alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      nextflux:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  miniflux-db: {}

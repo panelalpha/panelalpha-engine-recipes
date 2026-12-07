@@ -1,0 +1,48 @@
+# Compose-replace. The repository's docker-compose.yml runs
+# dockpeek/dockpeek:latest with a hard-coded admin/admin login and publishes
+# :3420. This runs the current release, v1.7.3, on :8000 with the login the
+# engine generated for this account.
+#
+# No Docker socket: the engine strips a tenant's mount of
+# /var/run/docker.sock from the run file (MountSourcePolicy), so the dashboard
+# starts with no Docker host to read and shows an empty container list. The
+# login is what this recipe is for; point DOCKER_HOST_1_URL at a socket proxy
+# through the project's env vars if the dashboard should list anything.
+services:
+  dockpeek:
+    image: docker.io/dockpeek/dockpeek:v1.7.3
+    restart: unless-stopped
+    env_file:
+      # USERNAME=admin and PASSWORD=<generated>, written and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+      # SECRET_KEY, generated once by hooks/prepare.sh; a new one on every
+      # start would sign everybody out.
+      - ../.panelalpha/dockpeek/secrets.env
+    environment:
+      PORT: "8000"
+      # The engine's proxy terminates TLS and forwards the public host; without
+      # this the links the dashboard builds point at the app's own address.
+      TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_COUNT: "1"
+    ports:
+      - "8000:8000"
+    healthcheck:
+      # The image ships curl and this route is public: /health answers a status
+      # document, and no container data is behind it.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8000/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 512m
+
+  # No-op gate: `docker compose up -d` runs without --wait, so this is what
+  # makes it return only once Dockpeek answers.
+  ready:
+    image: docker.io/library/alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      dockpeek:
+        condition: service_healthy
+    mem_limit: 32m

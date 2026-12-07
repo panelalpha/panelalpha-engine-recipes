@@ -1,0 +1,79 @@
+# Compose-replace: the repository's docker-compose.yml runs the published
+# ghcr.io/coolstartnow/isms-builder image and takes JWT_SECRET from a
+# .env.docker nobody writes - the server exits in production while the secret
+# is the shipped placeholder. This builds the repository's own Dockerfile and
+# runs it with:
+#   - `isms_data` for /app/data, where upstream keeps the JSON store (its own
+#     compose bind-mounts ./data; the checkout is emptied on every deploy, so
+#     the seed copies the repository's demo dataset there once instead)
+#   - the administrator login set, and the first-login demo-language picker
+#     answered, by `seed` BEFORE the app publishes its port
+services:
+  # Builds the image and sets the admin password in it; exits. No published port.
+  seed:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: isms-builder:local
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # ISMS_ADMIN_EMAIL / ISMS_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      TZ: Etc/UTC
+      DATA_DIR: /app/data
+    volumes:
+      - isms_data:/app/data
+      - ./data:/seed-data:ro
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 1g
+
+  isms:
+    image: isms-builder:local
+    pull_policy: never
+    restart: unless-stopped
+    # JWT_SECRET, generated once by the prepare hook: a new one on every start
+    # would sign every session out.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+      - ../.panelalpha/isms-builder/secrets.env
+    environment:
+      TZ: Etc/UTC
+      NODE_ENV: production
+      PORT: "3000"
+      DATA_DIR: /app/data
+      STORAGE_BACKEND: json
+      # One reverse proxy in front (the account's nginx): X-Forwarded-* is
+      # trusted, so audit-log addresses and mail links name the public host.
+      TRUST_PROXY: "1"
+      PUBLIC_URL: ${PA_PUBLIC_URL}
+      HEALTH_CHECK: "true"
+    volumes:
+      - isms_data:/app/data
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/ui/login.html"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once ISMS Builder answers.
+  ready:
+    image: isms-builder:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      isms:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  isms_data: {}

@@ -1,0 +1,68 @@
+# Layers over the compose file the dockerfile strategy generates. That file is
+# right about the app -- it builds the repository's own Dockerfile with
+# BASE=apache, publishes 8001 and reads env_file: .env -- and it knows nothing
+# about the engine's generated login or about Kimai's first-login wizard,
+# because `credentials:` in a manifest only writes
+# ~/.panelalpha/app-credentials.env; a recipe's service has to name that file
+# for the values to reach the process.
+#
+# An override rather than a replacement compose file: `overrides/docker-compose.yml`
+# would take the generated file's place and with it the build, the published
+# port and the account's database URL.
+services:
+  app:
+    # .env first so the engine's own file still wins where it says anything;
+    # the second carries the admin login, and lives outside ~/project, which
+    # every deploy empties. Both are read when the container is created, after
+    # hooks have run and before the entrypoint's first line.
+    #
+    # ADMINMAIL / ADMINPASS are the image's own names: .docker/entrypoint.sh
+    # runs `kimai:install`, then, when both are set,
+    # `kimai:user:create --ignore-existing admin "$ADMINMAIL" ROLE_SUPER_ADMIN
+    # "$ADMINPASS"`. It runs before `runServer`, so the admin exists by the time
+    # Apache binds 8001 and the deploy's health probe gets an answer -- the
+    # first visitor is never looking at a login page with no account behind it.
+    # `--ignore-existing` makes a redeploy a no-op: the same credentials are
+    # regenerated as the same values and an existing user is neither recreated
+    # nor given a new password.
+    env_file:
+      - .env
+      - ../.panelalpha/app-credentials.env
+
+  # Kimai sends a super admin's first sign-in to /wizard/intro and redirects
+  # every other page there until the wizard is finished, so the generated login
+  # would land a visitor on "Welcome to Kimai" and not on the app. Nothing but
+  # the wizard's own HTTP flow writes that state, so this one-shot service
+  # drives it (files/panelalpha/kimai-wizard.sh). No published port: it answers
+  # the engine's port scan with nothing and is reached only from the compose
+  # network.
+  seed:
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha/kimai-wizard.sh"]
+    env_file:
+      # ADMINMAIL / ADMINPASS, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      # Copied into the checkout from the recipe's files/ directory.
+      - ./panelalpha/kimai-wizard.sh:/panelalpha/kimai-wizard.sh:ro
+    # service_started, not service_healthy: the image's healthcheck has no
+    # start_period and gives up after three 20 s checks, while a first boot
+    # runs migrations before Apache binds at all. The script waits for the
+    # port itself.
+    depends_on:
+      app:
+        condition: service_started
+    mem_limit: 64m
+
+  # Does nothing and exits 0. Compose starts it only once `seed` has completed,
+  # so `docker compose up -d` does not return until the wizard is closed and
+  # the deploy's own probe already meets the app a visitor can use.
+  ready:
+    image: curlimages/curl:8.23.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 32m

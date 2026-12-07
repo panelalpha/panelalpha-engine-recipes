@@ -1,0 +1,59 @@
+# Compose-replace: the repository's docker-compose.yml runs :latest with
+# ./conf, ./uploads and ./database on bind paths inside the checkout, which a
+# redeploy empties. This runs the current release (1.3.6, the version in
+# service/assets/version) with the same three directories on named volumes, and
+# replaces the admin/123456 login the application ships with the one the engine
+# generated before the port is published.
+services:
+  # One-shot, no published port: starts the binary so it creates the database
+  # and its shipped admin, then changes that password through the app's own API
+  # (files/panelalpha-seed.sh). The app service waits for it to finish.
+  seed:
+    image: ghcr.io/75412701/sun-panel-v2:1.3.6
+    restart: "no"
+    command: ["/bin/bash", "/panelalpha-seed.sh"]
+    # SUNPANEL_ADMIN_USER / SUNPANEL_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - sunpanel-conf:/app/conf
+      - sunpanel-database:/app/database
+      - sunpanel-uploads:/app/uploads
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  sun-panel:
+    image: ghcr.io/75412701/sun-panel-v2:1.3.6
+    restart: unless-stopped
+    volumes:
+      - sunpanel-conf:/app/conf
+      - sunpanel-database:/app/database
+      - sunpanel-uploads:/app/uploads
+    ports:
+      - "3002:3002"
+    # busybox wget is in the alpine base image the application ships on.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` returns only once Sun-Panel answers.
+  ready:
+    image: ghcr.io/75412701/sun-panel-v2:1.3.6
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      sun-panel:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  sunpanel-conf: {}
+  sunpanel-database: {}
+  sunpanel-uploads: {}

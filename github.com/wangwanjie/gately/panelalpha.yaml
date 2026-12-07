@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Gately is a self-hosted network gateway with a web UI (Apache-2.0, one Go
+  binary): reverse proxy, ACME certificates, DDNS, protocol routing, WAF,
+  ban rules and tunnels, all configured in the browser. Its configuration is
+  plain JSON under /etc/gately, which this recipe keeps on a named volume.
+
+  == Why compose-replace from the published image ==
+
+  The repository ships no compose file at its root; what it does ship is a
+  multi-stage Dockerfile (node:24-alpine + golang:1.26.11-alpine building the
+  embedded SPA and the binary) that would make every deploy a cold toolchain
+  build of both. The application's own install instructions run the published
+  image, so this recipe runs ghcr.io/wangwanjie/gately:v0.7.0, the current
+  release, the way deploy/docker-compose.yml does, minus what a hosting
+  account cannot have: upstream uses network_mode: host and NET_ADMIN so bans
+  reach the host firewall, which the engine removes; here the admin UI is
+  published on :16680 and the firewall-backed modules fail to start and say so
+  in their own log. Everything the UI does (login, settings, config history,
+  proxy/certificate/DDNS rules) is unchanged.
+
+  == The login ==
+
+  A fresh install creates exactly one account, `admin`, with the password
+  `gately.cn` printed in the README, and the admin UI has no registration page:
+  additional accounts (`POST /api/account/users`, read-only) can only be
+  created by the signed-in admin. So a visitor is shown a login page and has
+  no way to make a user. cmd/gately/main.go reads GATELY_INITIAL_PASSWORD for
+  exactly this (the project's own automation hook, used by deploy/demo/), and
+  the engine generates one per account into ~/.panelalpha/app-credentials.env,
+  the container's env_file. The app reads it once, while creating the account,
+  so a redeploy leaves the account alone and a password the operator changes
+  in the app is never reset. The login is returned by
+  GET /projects/{name}/app-credentials (MCP app_credentials_get).
+
+  A fresh install also marks the account onboarding pending, and the UI then
+  blocks the dashboard with a first-run "what do you want to do" scene picker
+  (no close button), plus a getting-started card. A one-shot `seed` service
+  signs in with the generated login once the app answers and closes that
+  onboarding through the UI's own POST /api/system/onboarding/dismiss, so the
+  visitor lands on the overview. The seed has no published port and exits 0
+  either way: an install whose password was changed in the app is left as it
+  is (with a line in the deploy log), never overwritten. For a forgotten
+  password the app has `docker exec <container> gately reset-password`.
+
+  The SPA uses hash routing, so the form itself is at /#/login; /login serves
+  the same page (the server falls back to index.html on unknown paths).
+credentials:
+  login_path: /#/login
+  fields:
+    # Gately's username is fixed at admin; the seed signs in with this name and
+    # GATELY_INITIAL_PASSWORD (the app's own env for the first-run password).
+    GATELY_ADMIN_USER: {kind: username, value: admin}
+    GATELY_INITIAL_PASSWORD: {kind: password}

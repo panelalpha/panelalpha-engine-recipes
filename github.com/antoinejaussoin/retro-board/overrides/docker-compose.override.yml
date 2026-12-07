@@ -1,0 +1,19 @@
+# Layered over the repository's docker-compose.yml, which the engine runs as it
+# ships. What is stated here is what a deploy needs that the file does not give;
+# see panelalpha.yaml.
+services:
+  backend:
+    environment:
+      # The compose file publishes the placeholder `im-a-secret` here. Use the
+      # secret the engine generated into .env, and keep that placeholder only
+      # where there is none (a deploy outside the engine).
+      SESSION_SECRET: ${SESSION_SECRET:-im-a-secret}
+
+  frontend:
+    environment:
+      # The frontend image's entrypoint writes these into the nginx config that
+      # proxies /api and /socket.io. .env.example's BACKEND_PORT=8081 is the old
+      # Node backend's port and lands in this container through .env, so it is
+      # stated: an `environment:` entry wins over an `env_file:` one.
+      BACKEND_HOST: backend
+      BACKEND_PORT: '3201'

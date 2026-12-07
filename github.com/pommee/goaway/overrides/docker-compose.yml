@@ -1,0 +1,40 @@
+# Compose-replace: upstream's compose publishes DNS on 53/udp and 53/tcp, which
+# a hosting account should not be asked for, and leaves the admin password to a
+# random value it prints in its own log, which a visitor cannot read. This runs
+# the image of the current release with the engine's generated login instead.
+services:
+  goaway:
+    image: docker.io/pommee/goaway:0.63.17
+    restart: unless-stopped
+    env_file:
+      # GOAWAY_PASSWORD=<generated>, GOAWAY_USERNAME=admin, kept by the engine.
+      # The app reads only the password; the account name is always `admin`.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # The API server starts only once the DNS server has bound, and 53 needs a
+      # capability this container does not ask for. Nothing resolves through it,
+      # so the listener moves to an unprivileged port and is not published.
+      DNS_PORT: "5353"
+      WEBSITE_PORT: "8080"
+    ports:
+      - "8080:8080"
+    # GET /api/authentication is one of the two public routes: it answers
+    # {"enabled":true} once the API (and so the dashboard) is up.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/api/authentication"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 512m
+
+  # No-op gate: `compose up -d` runs without --wait, so this blocks it until
+  # GoAway answers.
+  ready:
+    image: docker.io/library/alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      goaway:
+        condition: service_healthy
+    mem_limit: 32m

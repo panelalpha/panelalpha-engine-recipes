@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Homelable (Pouzor/homelable, MIT) draws and documents a homelab: a FastAPI
+  backend on :8000 holding one SQLite database and the uploaded floor plans in
+  /app/data, and a React SPA behind nginx on :3000 that proxies /api and /ws to
+  it. The repository's docker-compose.yml builds all three images from source
+  and publishes an MCP server on 8001; a deployment needs neither the build nor
+  the MCP service, so this recipe runs the current release's own images,
+  ghcr.io/pouzor/homelable-backend:3.8.0 and -frontend:3.8.0, with the data on
+  a named volume - ~/project is re-cloned on every deploy and does not survive
+  one.
+
+  == The login, and why it has to be generated ==
+
+  Auth is local and env-only: exactly one account, from AUTH_USERNAME and a
+  bcrypt AUTH_PASSWORD_HASH, checked in POST /api/v1/auth/login
+  (backend/app/api/routes/auth.py). There is no users table, no register route,
+  no OIDC provider configured and no first-run form: a fresh deploy serves the
+  login form at / (frontend/src/App.tsx renders LoginPage until a token is in
+  the store) and a visitor has no way to create a user. What the repository
+  ships is admin/admin - the hash in .env.example, printed in INSTALLATION.md -
+  so a bare deploy is reachable only by whoever reads the repository.
+
+  The app takes the password as a hash and nothing computes one before the
+  container starts, so the backend hashes the engine's password itself: its
+  command runs the bcrypt the image already ships over AUTH_PASSWORD and
+  exports AUTH_PASSWORD_HASH before starting uvicorn
+  (overrides/docker-compose.yml). AUTH_USERNAME and AUTH_PASSWORD are the
+  engine's (`credentials:` below): stored on the project, written to
+  ~/.panelalpha/app-credentials.env - the container's env_file - before every
+  deploy, and returned by GET /projects/{name}/app-credentials (MCP
+  app_credentials_get). A restart re-hashes the same password, so the login
+  stays; setting AUTH_USERNAME / AUTH_PASSWORD as project env vars and
+  redeploying replaces it, and that is the only way to change it (the app has
+  no password-change screen). Nothing is opened to registration to get here.
+
+  SECRET_KEY, which signs the session JWTs, is left as the repository's
+  published placeholder in the compose file: the engine replaces a published
+  secret with a per-account one. CORS_ORIGINS carries the account's public URL
+  (the SPA calls /api same-origin through nginx, so this only matters to a
+  client reaching the API directly). The scanner finds nothing from inside a
+  bridge network - it reads ARP, layer 2 - which is why upstream documents
+  `network_mode: host` for it; that would put the backend on the account's
+  network unprotected, so the recipe leaves the scanner as a manual feature
+  that reports no MAC addresses. The inventory, documents and the status
+  checker on the named volume are what a visitor gets to use.
+credentials:
+  login_path: /
+  fields:
+    AUTH_USERNAME: {kind: username, value: admin}
+    AUTH_PASSWORD: {kind: password}

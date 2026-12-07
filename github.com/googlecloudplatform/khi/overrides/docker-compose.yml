@@ -1,0 +1,21 @@
+# Compose-replace: the repo's Dockerfile needs `make build-web` (generated Go
+# code and the Angular UI) run beforehand by CI. Runs the published image of
+# the current release.
+services:
+  app:
+    # The slim variant (FROM scratch) of the release image; the default one adds
+    # Chromium for the MCP renderer, which a hosted KHI does not use.
+    image: gcr.io/kubernetes-history-inspector/release:v0.62.1-slim
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      # The image sets 10000MiB; keep the Go heap target inside an account.
+      GOMEMLIMIT: 3000MiB
+      # KHI answers 403 to a Host header other than localhost or the listen
+      # address. The check stops DNS rebinding against a KHI bound to a
+      # workstation; a site already public by its name gains nothing from it,
+      # and a list of names would break with every domain added to the project.
+      KHI_ALLOWED_HOSTS: "*"

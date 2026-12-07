@@ -1,0 +1,23 @@
+# Ketesa is a static client. The repository's docker/Dockerfile only copies an
+# already-built ./dist and its sibling Dockerfile.build would need
+# static-web-server to proxy the homeserver too, so this builds the client from
+# package.json and serves it from nginx, which also proxies /_matrix and
+# /_synapse to the homeserver beside it.
+FROM node:24-bookworm-slim AS builder
+WORKDIR /src
+COPY package.json yarn.lock ./
+RUN yarn config set enableTelemetry 0 \
+    && yarn install --frozen-lockfile --network-timeout=300000
+COPY . /src
+# The build context has no .git, so name the version the way `git describe`
+# would have: the client prints it in the footer.
+RUN NODE_ENV=production \
+    KETESA_VERSION="v$(node -p "require('./package.json').version")" \
+    yarn build --base=./
+
+FROM nginx:1.29-alpine
+COPY --from=builder /src/dist /usr/share/nginx/html
+COPY panelalpha-nginx.conf /etc/nginx/conf.d/default.conf
+COPY panelalpha-entrypoint.sh /panelalpha-entrypoint.sh
+RUN chmod 0755 /panelalpha-entrypoint.sh
+ENTRYPOINT ["/panelalpha-entrypoint.sh"]

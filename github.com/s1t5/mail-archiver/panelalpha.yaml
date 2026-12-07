@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Mail-Archiver is an email archiving system: an ASP.NET Core app on :5000
+  (Controllers/, Views/), with Postgres beside it holding the archive, the
+  accounts and the users. The repository's docker-compose.yml builds the image
+  from the checkout and mounts the database, the logs and the data-protection
+  keys out of it, so this recipe runs the published s1t5/mailarchiver image of
+  the current release, 2611.3.1, with that state on named volumes and the
+  repository's own appsettings.json inside the image.
+
+  A visitor cannot make an account: there is no registration route and no link
+  on the login page (Controllers/AuthController.cs, Views/Auth/Login.cshtml),
+  and the only user-management screen is the admin's own Users page
+  (Controllers/UsersController.cs, [AdminRequired]). A fresh app has exactly
+  one account, the admin the app creates at startup from
+  Authentication__Username / Authentication__Password (Program.cs), which is
+  what a bare deploy left at the admin / secure123! the image ships. The
+  engine now generates that login (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env).
+
+  The app answers the first sign-in with those configured credentials, while
+  no mail account exists, by forcing a password change: AuthController sets
+  MustChangePassword and Attributes/PasswordChangeRequiredAttribute.cs
+  redirects every page to /Users/ChangePassword. That would leave a GO!
+  visitor on a setup screen, with a password the API would no longer name. So
+  the app runs with a password of its own that is never reported (the
+  generated one plus a suffix, `command` in overrides/docker-compose.yml), and
+  a one-shot `seed` service replaces the hash of the admin it created with the
+  generated login, in the format the app still verifies and upgrades to PBKDF2
+  on the first sign-in (Services/UserService.cs). The seed touches only an
+  account never signed into that the app created itself, so a password changed
+  later is left alone and a database that already holds it changes nothing.
+
+  Postgres stays on the compose network, unpublished, on the credentials the
+  repository's own compose ships. Sign in at /Auth/Login with the username and
+  password.
+credentials:
+  login_path: /Auth/Login
+  fields:
+    Authentication__Username: {kind: username}
+    Authentication__Password: {kind: password, symbol: true}

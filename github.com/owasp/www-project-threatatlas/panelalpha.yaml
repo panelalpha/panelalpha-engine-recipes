@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  OWASP ThreatAtlas, a collaborative threat-modelling platform: a FastAPI
+  backend (PostgreSQL for data, Redis for the real-time bus) behind a React
+  frontend served by nginx on :8080, which proxies /api, /ws and /mcp to the
+  backend on :8000. The repository is the OWASP *project page* first — a Jekyll
+  site at the root — and the application lives in `threatatlas-app/` with its
+  own docker-compose.yml, so the compose file below replaces that one at the
+  repository root and builds the two images from source. Nothing is published
+  upstream, so the first deploy compiles both: about five minutes on this host,
+  mostly `pnpm install` plus the Vite build and `pdm install` in the backend.
+
+  Registration is closed in the application itself: POST /api/auth/register
+  answers 403 ("Direct registration is disabled. Please use an invitation link
+  from an administrator"), the frontend has no /register page, and a user is
+  added only by an admin's invitation, which needs the SMTP server nobody
+  configures here. So a fresh install has exactly one way in, and it is the
+  account an Alembic migration inserts with a password published in
+  docs/installation.md: admin@acme.com / Admin@1234.
+
+  That published login is what this recipe replaces. A one-shot `seed` service
+  builds the backend image privately (no published port), migrates the schema
+  with the app's own `alembic upgrade head`, then gives the migration's account
+  the e-mail and password the engine generated for this project (`credentials:`
+  below, written to ~/.panelalpha/app-credentials.env) — or, for a database
+  whose users table already had an admin, leaves it alone. It then starts the
+  app on a private port and proves the login through POST /api/auth/login, so
+  the app service is only started once that answers a token.
+  Sign in at /login with the e-mail and password.
+
+  The compose file here differs from the repository's in four ways: Postgres
+  and Redis are no longer published on host ports, the database password and
+  SECRET_KEY come from ~/.panelalpha/threatatlas/secrets.env (generated once
+  by hooks/prepare.sh and kept across deploys, because a redeploy wipes
+  ~/project and the Postgres volume keeps the password it was initialised
+  with), DATABASE_URL is built from those POSTGRES_* values by the app's own
+  entrypoint since the app knows only the full URL, and `seed` gates the app as
+  above. DEBUG is off and FRONTEND_URL / BACKEND_BASE_URL are the project's
+  public URL. PostgreSQL data and Redis stay on named volumes; SMTP and AI
+  providers are left unconfigured, so invitations and the assistant stay off.
+id: threatatlas
+extends: compose
+credentials:
+  login_path: /login
+  fields:
+    THREATATLAS_ADMIN_EMAIL: {kind: email, value: admin@threatatlas.example.com}
+    THREATATLAS_ADMIN_PASSWORD: {kind: password}

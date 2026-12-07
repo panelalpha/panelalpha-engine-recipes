@@ -1,0 +1,73 @@
+# Compose-replace: the repository's docker-compose.yml is the maintainer's
+# workstation stack (the image built to its `base` stage, ~/project
+# bind-mounted over /var/www/html, `php artisan serve`, a MySQL publishing 3306
+# and reading a .env nobody writes), and nothing in it is a deployment. This
+# runs the published image of the current release with its own
+# docker/supervisord.conf, and closes the first-run hole: with no user the app
+# is a login page nobody can get past, so `seed` creates the admin BEFORE the
+# app publishes its port.
+#
+# /data is the image's own state directory (setup.sh puts the SQLite database
+# and storage/app/private there) and it is on a named volume, because
+# ~/project is emptied on every deploy: a database inside the checkout would
+# not survive one.
+services:
+  # Migrations, then the admin, from ~/.panelalpha/app-credentials.env. No
+  # published port, so the first visitor never meets the container before the
+  # account it needs exists.
+  seed:
+    image: ghcr.io/packistry/packistry:0.9.3
+    restart: "no"
+    command: ["/bin/sh", "/panelalpha-seed.sh"]
+    env_file:
+      # PACKISTRY_ADMIN_EMAIL / PACKISTRY_ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+      # APP_KEY, generated once by hooks/prepare.sh.
+      - ../.panelalpha/packistry/env
+    volumes:
+      - packistry_data:/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+      - ./panelalpha-seed.php:/panelalpha-seed.php:ro
+    mem_limit: 768m
+
+  packistry:
+    image: ghcr.io/packistry/packistry:0.9.3
+    restart: unless-stopped
+    # The image's CMD: setup.sh links /data into the docroot, caches config,
+    # routes and events, migrates, then supervisord runs RoadRunner on :80 and
+    # the queue workers. The container has no .env -- the app's .env.example
+    # is for the workstation stack -- so everything it reads comes from here.
+    env_file:
+      - ../.panelalpha/packistry/env
+    environment:
+      APP_URL: ${PA_PUBLIC_URL}
+    volumes:
+      - packistry_data:/data
+    ports:
+      - "8000:80"
+    healthcheck:
+      # A page the SPA's fallback route serves, so a 200 says RoadRunner is
+      # bound and Apache-style static serving works; the login form itself is
+      # client-side and asks nothing of the database.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:80/login"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Packistry answers.
+  ready:
+    image: ghcr.io/packistry/packistry:0.9.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      packistry:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  packistry_data: {}

@@ -1,0 +1,141 @@
+# Compose-replace: the repository's docker/docker-compose.yml is the
+# maintainer's stack (a .env nobody writes, five published ports, `latest`
+# images from three repositories, port 5432 and 6379 on the host). This runs
+# the project's own published images with:
+#   - Postgres and Redis on named volumes, reachable only on the compose
+#     network (the maintainer's file publishes both on the host),
+#   - the API behind the dashboard's own nginx, on one published port, so the
+#     SPA's `PUBLIC_API_ENDPOINT` is this origin plus a path and no CORS or
+#     second port is needed,
+#   - the account's secrets in ~/.panelalpha/superstreamer/secrets.env
+#     (hooks/prepare.sh generates them once; DATABASE_URI carries the Postgres
+#     password so nothing here interpolates a secret),
+#   - `seed` rewriting the admin/password pair the shipped migration inserts,
+#     BEFORE the dashboard publishes its port, and proving it against
+#     POST /token.
+services:
+  superstreamer-postgres:
+    # Upstream's `postgres:latest` is unpinned; 17 matches the SQL the API's
+    # kysely migrations use.
+    image: postgres:17-alpine
+    restart: unless-stopped
+    stop_signal: SIGINT
+    env_file:
+      # POSTGRES_PASSWORD / DATABASE_URI / SUPER_SECRET, generated once by
+      # hooks/prepare.sh into ~/.panelalpha/superstreamer/secrets.env.
+      - ../.panelalpha/superstreamer/secrets.env
+    environment:
+      POSTGRES_INITDB_ARGS: --data-checksums
+      POSTGRES_DB: sprs
+      POSTGRES_USER: postgres
+    volumes:
+      - superstreamer_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d sprs"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    mem_limit: 512m
+
+  superstreamer-redis:
+    # The maintainer's file uses redis-stack; the API's queue (BullMQ over
+    # ioredis) and the stitcher's client use no Redis module, so a plain
+    # server is enough. Nothing is persisted: the queues hold no state worth a
+    # redeploy, and a wiped account starts empty.
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 2s
+    mem_limit: 128m
+
+  superstreamer-api:
+    image: superstreamerapp/api:latest
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/superstreamer/secrets.env
+    environment:
+      REDIS_URI: redis://superstreamer-redis:6379
+      # Read by apps/api/src/env.ts, which refuses to boot with any of them
+      # empty. No bucket comes with an account (see the recipe description).
+      S3_ENDPOINT: http://127.0.0.1:9000
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY: panelalpha
+      S3_SECRET_KEY: panelalpha
+      S3_BUCKET: superstreamer
+    depends_on:
+      superstreamer-postgres:
+        condition: service_healthy
+      superstreamer-redis:
+        condition: service_healthy
+    # Runs the kysely migrations on start and then serves on :3000.
+    mem_limit: 768m
+
+  # The account's only account. The shipped migration inserts `admin` with the
+  # password `admin`; this replaces that hash with the engine's generated
+  # password (hashed by the API's own Bun.password), or inserts the user when
+  # the table has none, and then signs in once against the API. No published
+  # port: nothing else can reach it while it runs.
+  seed:
+    image: superstreamerapp/api:latest
+    restart: "no"
+    command: ["bun", "/panelalpha-seed.js"]
+    env_file:
+      # SUPERSTREAMER_ADMIN_USER / SUPERSTREAMER_ADMIN_PASSWORD, generated and
+      # kept by the engine.
+      - ../.panelalpha/app-credentials.env
+      - ../.panelalpha/superstreamer/secrets.env
+    volumes:
+      - ./panelalpha-seed.js:/panelalpha-seed.js:ro
+    depends_on:
+      superstreamer-api:
+        condition: service_started
+    mem_limit: 256m
+
+  superstreamer-app:
+    image: superstreamerapp/app:latest
+    restart: unless-stopped
+    environment:
+      # Read at container start by the image's own nginx SSI, which fills
+      # window.__ENV__ in index.html: the SPA calls <public URL>/api-proxy/...
+      # /api-proxy/ is served by superstreamer-nginx.conf.template below.
+      PUBLIC_API_ENDPOINT: ${PA_PUBLIC_URL}/api-proxy
+      # The stitcher is not part of this stack; the Player page is the only
+      # screen that calls it, and it is not a sign-in.
+      PUBLIC_STITCHER_ENDPOINT: ${PA_PUBLIC_URL}/stitcher
+    volumes:
+      # The image's own template, plus the API proxy on the same origin. The
+      # dashboard's SPA routes /assets, /jobs and /storage would collide with
+      # the API's own paths, hence the /api-proxy prefix.
+      - ./superstreamer-nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    ports:
+      # The project's domain: the account's :80 forwards to the dashboard.
+      - "80:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/3000'"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once the dashboard answers.
+  ready:
+    image: superstreamerapp/app:latest
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      superstreamer-app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  superstreamer_postgres_data: {}

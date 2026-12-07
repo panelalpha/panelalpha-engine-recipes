@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Apache Guacamole, the clientless remote desktop gateway (Java web
+  application on Tomcat, the guacd proxy daemon, PostgreSQL for users and
+  connections).
+
+  The repository's Dockerfile builds the web application from source with
+  Maven; a plain deploy failed in that build step. This recipe runs the
+  images upstream publishes for the current release,
+  guacamole/guacamole:1.6.0 and guacamole/guacd:1.6.0, with PostgreSQL 17.
+  A one-shot `initdb` service writes upstream's schema script
+  (/opt/guacamole/bin/initdb.sh --postgresql, as the image's README
+  documents) into PostgreSQL's first-init directory. hooks/prepare.sh
+  generates the database password once into ~/.panelalpha/guacamole/
+  (0600 files in 0700). The database and the web application read it from
+  separate files: the guacamole image renames every POSTGRES_* variable it
+  sees and blanks POSTGRESQL_PASSWORD in the process. The web application is
+  served at the site root (WEBAPP_CONTEXT=ROOT). TLS ends at the engine's
+  proxy; Tomcat's RemoteIpValve takes the client address from the right-most
+  forwarded hop, not a spoofable left-most entry. The database is a named
+  volume, so users and connections survive a redeploy. A `ready` gate makes
+  the deploy finish only once the web application answers. About 290 MB
+  resident in total (Tomcat heap capped at 512 MB).
+
+  Guacamole's login page has no registration and no first-run form: the
+  schema (002-create-admin-user.sql) creates the documented administrator
+  guacadmin / guacadmin, which anyone who read the docs could use. The engine
+  therefore generates that account's password (`credentials:` below, written
+  to ~/.panelalpha/app-credentials.env) and a one-shot `seed` service, running
+  the same image with no published port once the web application answers,
+  sets it through Guacamole's own REST API (PUT
+  /api/session/data/postgresql/users/guacadmin/password) before the `ready`
+  gate lets the deploy finish. A redeploy leaves the generated password
+  alone, and a password the owner changed in Guacamole is never overwritten.
+  The login is returned by GET /projects/{name}/app-credentials.
+credentials:
+  login_path: /
+  fields:
+    # The schema always names this account; the field only reports it.
+    GUACAMOLE_ADMIN_USERNAME: {kind: username, value: guacadmin}
+    GUACAMOLE_ADMIN_PASSWORD: {kind: password}

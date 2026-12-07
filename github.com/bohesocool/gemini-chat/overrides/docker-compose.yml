@@ -1,0 +1,38 @@
+# Compose-replace: the repository's docker-compose.yml builds the image from
+# source (two `npm ci` runs and three `prisma generate` passes) and carries
+# MySQL / PostgreSQL / dufs containers behind `profiles:` for its own testing.
+# This runs the published image of the current release in the image's default
+# static mode:
+#   - VITE_AUTH_PASSWORD from the engine's env file; the entrypoint writes its
+#     SHA-256 into config.js on every start, so the app asks for that password
+#     and never for the published default
+#   - DB_ENABLED unset (false): nginx serves the built SPA, no server API and
+#     no volume, because the data a visitor creates lives in their browser
+services:
+  gemini-chat:
+    image: docker.io/bohesocool/gemini-chat:0.2.26
+    restart: unless-stopped
+    env_file:
+      # VITE_AUTH_PASSWORD=<generated>, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      NODE_ENV: production
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once nginx answers the SPA.
+  ready:
+    image: docker.io/bohesocool/gemini-chat:0.2.26
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      gemini-chat:
+        condition: service_healthy
+    mem_limit: 32m

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Safebucket, a file sharing platform (Go API + web UI on :8080) where
+  browsers upload and download straight to S3-compatible storage through
+  presigned URLs. The repository's Dockerfile builds a binary that exits at
+  once with "Invalid configuration" (no admin, URLs, secrets, database or
+  storage configured), and its only compose file is a developer stack. This
+  recipe follows upstream's deployments/local/lite layout on the v0.7.5
+  release image: SQLite, in-memory cache and events, filesystem notifier and
+  activity log, a RustFS bucket created by a one-shot aws-cli job, and an
+  nginx front door that routes /safebucket/ (the path-style presigned URLs)
+  to RustFS with the Host kept and everything else to the app, so both share
+  the site's one address. Token and MFA secrets and the RustFS keys are
+  generated once into ~/.panelalpha/safebucket. The admin account comes from
+  APP__ADMIN_EMAIL / APP__ADMIN_PASSWORD (upstream's lite defaults
+  admin@safebucket.io / ChangeMePlease when unset). Data, database and
+  objects live on named volumes.
+
+  Nothing in the browser makes the first account: /auth/login has an e-mail
+  and a password, there is no sign-up route (AuthService.Routes() in
+  internal/services/auth.go has login, verify, refresh, logout, mfa, me,
+  reset-password and the providers, and nothing else), no first-run form,
+  and POST /v1/users and invites are admin-only. The one account is the one
+  CreateAdminUser() (internal/core/bootstrap.go) upserts at every start from
+  those two settings, and the app ships a working pair in
+  deployments/local/lite/.env. So the engine generates the password
+  (`credentials:` below, written to ~/.panelalpha/app-credentials.env, the
+  app service's env_file) and fixes the e-mail at upstream's
+  admin@safebucket.io; GET /projects/{name}/app-credentials returns them and
+  the visitor signs in at /auth/login. The upsert re-applies the pair on
+  every start, which is upstream's own behaviour and what keeps the published
+  login true across redeploys: an admin password changed inside the app is
+  replaced by the generated one on the next start. Setting
+  APP__ADMIN_PASSWORD as a project env var replaces the generated value.
+credentials:
+  login_path: /auth/login
+  fields:
+    APP__ADMIN_EMAIL: {kind: email, value: admin@safebucket.io}
+    APP__ADMIN_PASSWORD: {kind: password}

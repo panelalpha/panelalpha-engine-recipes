@@ -1,0 +1,61 @@
+# Compose-replace: the repo's Dockerfile copies CI-built binaries, so it cannot
+# be built from a clone. Runs the published image of the current release.
+services:
+  app:
+    image: rustmailer/bichon:2.0.3
+    restart: unless-stopped
+    ports:
+      - "15630:15630"
+    env_file:
+      - ../.panelalpha/bichon/app.env
+    environment:
+      BICHON_ROOT_DIR: /data
+      BICHON_HTTP_PORT: "15630"
+      BICHON_PUBLIC_URL: ${PA_PUBLIC_URL}
+      BICHON_LOG_LEVEL: info
+      BICHON_ANSI_LOGS: "false"
+    volumes:
+      # Metadata DB, full-text index and the mail blobs.
+      - bichon-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://127.0.0.1:15630/api/status"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    mem_limit: 1g
+
+  # Gives the built-in administrator the engine's generated password through
+  # Bichon's own /api/login and /api/v1/users/<admin id>. No published port;
+  # `app` is already answering, so only this container talks to it while the
+  # shipped default password is still in use. BICHON_ADMIN_USERNAME /
+  # BICHON_ADMIN_PASSWORD come from ~/.panelalpha/app-credentials.env.
+  seed:
+    image: rustmailer/bichon:2.0.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    environment:
+      BICHON_ROOT_DIR: /data
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - bichon-data:/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 128m
+
+  # No-op gate: `compose up -d` returns once Bichon answers and the login is set.
+  ready:
+    image: rustmailer/bichon:2.0.3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 32m
+
+volumes:
+  bichon-data: {}

@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Urgentry is a small self-hostable Sentry drop-in: one Go binary serving the
+  error-tracking UI, the ingest API and the React-free dashboard on :8080, with
+  SQLite in /data ("Tiny mode"). The repository's Dockerfile builds it from
+  source (golang:1.26-alpine, the whole module graph, `-tags netgo,osusergo`);
+  this recipe runs the published ghcr.io/urgentry/urgentry image of the current
+  release, v0.2.12, which is the same Dockerfile built in CI, with /data on a
+  named volume that survives redeploys.
+
+  Nothing on the login page creates an account: GET /login/ answers a form with
+  just "Email" and "Password" ("Use the local Urgentry account configured for
+  this instance"), no sign-up/register route is mounted anywhere in
+  internal/web, and there is no first-visit-becomes-admin path. The owner
+  account is the bootstrap one the binary makes on first boot from
+  URGENTRY_BOOTSTRAP_EMAIL and URGENTRY_BOOTSTRAP_PASSWORD
+  (internal/sqlite/auth_store.go EnsureBootstrapAccess), so the engine generates
+  that login (`credentials:` below) and passes it through
+  ~/.panelalpha/app-credentials.env; GET /projects/{name}/app-credentials
+  returns it. EnsureBootstrapAccess is a no-op once any user exists, so a
+  redeploy leaves the account and a password changed in the UI alone.
+
+  The login is only needed for the UI; Sentry SDKs keep posting to the DSN with
+  the project's public key.
+credentials:
+  login_path: /login/
+  fields:
+    URGENTRY_BOOTSTRAP_EMAIL: {kind: email, value: admin@urgentry.local}
+    URGENTRY_BOOTSTRAP_PASSWORD: {kind: password}

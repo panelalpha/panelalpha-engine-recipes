@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Poznote, a self-hosted note-taking app (PHP-FPM + nginx, SQLite). The
+  repository's docker-compose.yml publishes the web server on
+  "${HTTP_WEB_PORT}:80" (no default, HTTP_WEB_PORT lives in .env.template) and
+  the MCP sidecar on "127.0.0.1:${POZNOTE_MCP_PORT:-8045}:8045". The engine
+  cannot resolve the first, strips the loopback host from the second, and so
+  routed the domain to the MCP sidecar's 8045 (HTTP 404). This recipe keeps the
+  upstream services but pins the published images of the current release
+  (6.100.0), publishes only the web server on upstream's default 8040, leaves
+  the MCP sidecar on the compose network only (upstream keeps it
+  localhost-only), and moves ./data (wiped with ~/project on every deploy) to a
+  named volume.
+
+  Poznote has no sign-up and no first-run form: a fresh install ships one
+  administrator, `admin_change_me`, with no password hash, and it answers to
+  the password hardcoded in auth.php (`admin`) until someone signs in and
+  changes it. Passwords are managed only through the UI (README, "Default
+  account"), with no environment variable or CLI for the first one. A one-shot
+  `seed` service therefore runs the image's PHP CLI against the same data
+  volume before the web server starts (no published port) and creates the
+  administrator from the login the engine generates (`credentials:` below: a
+  username and a password, written to ~/.panelalpha/app-credentials.env) with
+  the app's own users/db_master.php and setUserPasswordHash(), which stores the
+  bcrypt hash the login form verifies. Only the untouched default profile is
+  changed: an install whose owner already set a password or renamed the profile
+  is left alone, and a redeploy changes nothing. The web server starts only
+  after the seed succeeded, so the shipped default login is never what a
+  visitor sees. A second one-shot service then signs in with that login over
+  the app's own API and marks the first-run startup guide done (the same call
+  welcome-page.js makes when its form is submitted), so the visitor lands on
+  the notes rather than on /welcome.php; a redeploy writes the same value and
+  changes nothing else. The login is returned by GET
+  /projects/{name}/app-credentials and signs in at /login.php.
+credentials:
+  login_path: /login.php
+  fields:
+    POZNOTE_ADMIN_USERNAME: {kind: username}
+    POZNOTE_ADMIN_PASSWORD: {kind: password}

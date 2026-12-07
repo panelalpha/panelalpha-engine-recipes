@@ -1,0 +1,24 @@
+# Layers over the compose file the php strategy generates. That file is right
+# about everything it knows: the shared PHP base image, ~/project bind mounted
+# at /app, the account's own uid, Apache on 8000, PA_DOCROOT=/app from the root
+# index.php, and the DB_* variables for the database `database: mysql`
+# provisioned on the account's own MySQL server. What it cannot know is the
+# login the engine generated for this application.
+#
+# An override rather than a replacement compose file: an
+# `overrides/docker-compose.yml` is written into the checkout before detection
+# runs, so a compose file in the project root would make this look like a
+# compose project and take the mounted PHP service — and with it the document
+# root, the account database and the staged install — off the table.
+services:
+  app:
+    # The administrator login (ECOMMERCE_ADMIN_USERNAME / ECOMMERCE_ADMIN_PASSWORD)
+    # generated and kept by the engine, by a path that climbs out of the
+    # checkout: ~/.panelalpha survives the clone, ~/project does not.
+    #
+    # `env_file` rather than a bind mount because panelalpha-setup.php reads it
+    # from the environment and Compose merges the list with the generated
+    # `env_file: .env`, so the two sit side by side. The file is written with
+    # mode 0600 by the engine before this container is created.
+    env_file:
+      - ../.panelalpha/app-credentials.env

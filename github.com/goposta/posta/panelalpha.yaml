@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Posta is a self-hosted email platform — outbound sending, inbound mail, an
+  SMTP relay, web forms and live chat — behind one API and a Vue dashboard the
+  Go binary serves from :9000, with PostgreSQL 17 and Redis beside it. The
+  repository's compose.yml builds the image from source (a Vue build and a Go
+  build) and runs it as POSTA_ENV=dev with the published placeholder JWT
+  secret; this recipe runs the published jkaninda/posta image of the current
+  release, 0.21.0, in production mode.
+
+  A fresh install gives a visitor no way to make an account: self-registration
+  is off in the settings the app seeds (`registration_enabled=false`,
+  internal/services/seeder/settings.go) and /register redirects to /login, and
+  there is no first-run wizard. The only account is the admin the server
+  creates on start against an empty database from POSTA_ADMIN_EMAIL /
+  POSTA_ADMIN_PASSWORD (storage.SeedAdmin, cmd/posta/server.go, before the
+  server serves). The engine generates that login (`credentials:` below) into
+  ~/.panelalpha/app-credentials.env, which the app container reads as its
+  env_file. SeedAdmin returns early once any user exists, so a redeploy keeps
+  the account, and a password the owner changed in the app is not overwritten.
+
+  The repository's compose.yml also leaves POSTA_JWT_SECRET at the placeholder
+  production refuses to boot on. hooks/prepare.sh writes a per-account JWT
+  secret, the database password and the SMTP-password encryption key once to
+  ~/.panelalpha/posta/secrets.env and never regenerates them, so sessions and
+  stored SMTP credentials survive a redeploy.
+credentials:
+  login_path: /login
+  fields:
+    POSTA_ADMIN_EMAIL: {kind: email, value: "{email}"}
+    POSTA_ADMIN_PASSWORD: {kind: password}

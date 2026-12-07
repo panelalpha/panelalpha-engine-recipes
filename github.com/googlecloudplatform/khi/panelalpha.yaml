@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  KHI (Kubernetes History Inspector), a log visualiser for Kubernetes clusters
+  (Go server with an embedded Angular UI) on port 8080. The repository's
+  Dockerfile only packages: its release pipeline first runs `npm ci` and
+  `make build-web`, which generates Go code into pkg/generated and builds the
+  UI into pkg/server/dist/browser, and only then runs `docker build`.
+  `.dockerignore` even keeps web/ out of the build context. Built from a
+  clone, the Go step stops on the missing generated package and on
+  `//go:embed dist/browser`. This recipe runs the published
+  gcr.io/kubernetes-history-inspector/release image of the current release
+  (v0.62.1, slim variant) instead. KHI has no login of its own.

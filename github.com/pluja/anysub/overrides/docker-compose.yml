@@ -1,0 +1,99 @@
+# Compose-replace: the repository's compose.yaml already runs the published
+# images of the current release (ghcr.io/pluja/anysub:4.4.0 and
+# ghcr.io/pluja/anysub-worker:4.4.0, SQLite on named volumes), but a fresh
+# install has no account: /setup asks for a code the web container prints in
+# its own log, and once an owner exists there is no sign-up at all. This
+# recipe runs the same services and adds the pieces that close that screen:
+#   - `seed` starts the image's own server privately (no published port, so
+#     nobody else can claim the instance), reads the setup code from its log
+#     and submits the app's own /setup form with the login the engine
+#     generated into ~/.panelalpha/app-credentials.env, then signs in through
+#     /login and stops. It is idempotent: on a redeploy the owner already
+#     exists and only the sign-in is checked.
+#   - `web` starts once the seed has exited, and publishes :3000 after its own
+#     healthcheck passes.
+#   - `ready` is a no-op gate so `docker compose up -d` returns only when
+#     Anysub answers.
+# BETTER_AUTH_URL is the engine's public URL, so session cookies are Secure and
+# better-auth trusts the address visitors type; the seed server ignores it (it
+# is reached over loopback).
+x-anysub: &anysub
+  image: ghcr.io/pluja/anysub:4.4.0
+  init: true
+  environment:
+    DATA_ROOT: /data
+    ANYSUB_DATABASE_FILE: /database/anysub.db
+    BETTER_AUTH_URL: ${PA_PUBLIC_URL:-http://localhost:5173}
+    BODY_SIZE_LIMIT: 64M
+
+services:
+  # The image's own server, started by the seed script, which creates the
+  # owner account and exits; no published port.
+  seed:
+    <<: *anysub
+    restart: "no"
+    command: ["/bin/sh", "/app/panelalpha-seed.sh"]
+    env_file:
+      # ANYSUB_OWNER_EMAIL / ANYSUB_OWNER_PASSWORD, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - database:/database
+      - app-data:/data
+      - ./panelalpha-seed.sh:/app/panelalpha-seed.sh:ro
+    mem_limit: 768m
+
+  web:
+    <<: *anysub
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      # SQLite needs local disk: keep this volume off network shares.
+      - database:/database
+      - app-data:/data
+    healthcheck:
+      test: ["CMD", "node", "scripts/healthcheck.mjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  worker:
+    image: ghcr.io/pluja/anysub-worker:4.4.0
+    init: true
+    restart: unless-stopped
+    environment:
+      ANYSUB_APP_URL: http://web:3000
+      ANYSUB_WORKER_NAME: local-worker
+      ANYSUB_DATA_ROOT: /data
+      ANYSUB_MODEL_ROOT: /models
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DO_NOT_TRACK: "1"
+      PYANNOTE_METRICS_ENABLED: "0"
+    depends_on:
+      web:
+        condition: service_healthy
+    volumes:
+      # The web service writes the worker token here, so the worker needs no
+      # configuration to authenticate.
+      - app-data:/data:ro
+      - model-cache:/models
+
+  # No-op gate: `compose up -d` returns only once Anysub answers.
+  ready:
+    <<: *anysub
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  database:
+  app-data:
+  model-cache:

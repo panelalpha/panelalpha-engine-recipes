@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  openGym, a gym and body-weight tracker: a Node API (api/, passkey sign-in,
+  JSON data in DATA_DIR) and a React/Vite frontend served by nginx (web/),
+  which proxies /api to the API so both share one origin, as passkeys need.
+
+  The repository's docker-compose.yml is that stack, but its API mounts
+  ./data, so the engine reads it as a workstation dev compose and falls back
+  to the placeholder page. This recipe runs the same two images, built from
+  the checkout (the API's default target, no AI coach), with the data on a
+  named volume that survives redeploys, RP_ID and ORIGIN set to the
+  account's public host and URL (passkeys are bound to them), and nginx on
+  :8080. A `ready` gate makes the deploy finish only once the site answers.
+
+  First run is upstream's: open sign-up with a passkey, and "Continue without
+  account" (guest mode, data kept in the browser). No admin until someone
+  sets FIRST_USER_ADMIN or ADMIN_UIDS; the optional MCP service is off.

@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  FractalCore is the control plane of the Fractal federated-learning ecosystem:
+  a Flask app served by gunicorn (one worker, eight threads) on :5000, with a
+  login page at /login, an admin dashboard at /admin that creates tenants, and
+  a tenant dashboard at /tenant. Rounds, bins, global checkpoints and the
+  tenant ledger are files: data/tenants/<tenant>/ (bins, uploads, global_model)
+  and secrets/tenants.json, next to data/downloads for the shared model. The
+  repository's docker-compose.yml builds the root Dockerfile and bind-mounts
+  those directories out of the checkout; every deploy empties ~/project, so
+  this recipe builds the same Dockerfile and keeps what the app writes on two
+  named volumes instead (fractal_data on /app/data, fractal_secrets on
+  /app/secrets).
+
+  == Why the login cannot be left to the app ==
+
+  There is no sign-up and no first-run form: server.py reads the single admin
+  from the environment at import (`ADMIN_USERNAME = os.getenv("ADMIN_USERNAME",
+  "admin")`, the same for ADMIN_PASSWORD) and compares the /login form's two
+  fields against those strings. The .env.example defaults are admin/orchestrate,
+  published in the checkout, so a bare deploy served a login every visitor
+  already had the password for, and creating the first account in the browser
+  was impossible; the admin's only user management is POST
+  /api/admin/tenant, which needs a session first. The engine therefore
+  generates the admin (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env) and the app service takes that file as its
+  env_file, so the running app checks the visitor against the value GET
+  /projects/{name}/app-credentials returns, and the same value survives a
+  redeploy because it is stored on the project rather than in the container.
+
+  Authentication itself is untouched: the login form posts to /login, the app
+  issues a per-login token into the browser's sessionStorage and redirects to
+  /admin, and the API answers 401 without the X-Auth-Token header.
+
+  == What the app needs from the environment ==
+
+  SECRET_KEY is the one secret it reads that is not a login. Flask's own
+  session is not used anywhere in the app -- the token lives in sessionStorage
+  -- but the key still falls back to a fresh random value on every start, so
+  hooks/prepare.sh generates one per account into
+  ~/.panelalpha/fractalcore/env and the app service takes it as a second
+  env_file. FRACTAL_ALLOW_ANON_DEMO and FRACTAL_DEMO_SEED are read too, and
+  both default to off: their demo tenants carry the password `password`, which
+  is exactly what a hosted instance should not have.
+
+  The image is the repository's own Dockerfile (python:3.11-slim plus
+  requirements.txt: Flask, TensorFlow, firebase-admin), so the demo data
+  generation and the federated averaging paths work as upstream wrote them.
+  Firebase is optional -- firebase_reward.py only initialises when
+  secrets/firebase/service-account.json exists, and every ledger write falls
+  back to secrets/tenants.json -- so no external account is needed. The
+  healthcheck waits on /api/health, which the app answers before it touches
+  the tenant ledger, and the `ready` gate holds `compose up -d` until it
+  answers.
+
+  The login page is /login; signing in lands on /admin, where tenants are
+  created and their passwords set. Tenants sign in on the same form.
+credentials:
+  login_path: /login
+  fields:
+    ADMIN_USERNAME: {kind: username, value: admin}
+    ADMIN_PASSWORD: {kind: password}

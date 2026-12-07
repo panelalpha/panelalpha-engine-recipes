@@ -1,0 +1,52 @@
+# Compose-replace: the repository's docker-compose.yml is the five-container
+# split stack with `build:` blocks that pull and build from a source checkout,
+# and it keeps its state in a ./state bind mount that a redeploy empties. This
+# runs the project's own published all-in-one image of the current release
+# instead — icecast2 + Liquidsoap, the controller, the Next.js UI, the music
+# router and the lean analyzer under one supervisor, behind a loopback Caddy on
+# :80 — with the state on a named volume.
+services:
+  # One-shot, no published port: saves the wizard's own "Demo library" source
+  # through POST /onboarding/save with the engine's admin login, so the console
+  # stops redirecting to /onboarding. Leaves an already-set-up station alone.
+  seed:
+    image: ghcr.io/perminder-klair/subwave-aio:1.35.0
+    restart: "no"
+    container_name: sub-wave-seed
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    entrypoint: ["/bin/bash", "/panelalpha-seed.sh"]
+    volumes:
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    depends_on:
+      subwave:
+        condition: service_healthy
+    mem_limit: 256m
+
+  subwave:
+    image: ghcr.io/perminder-klair/subwave-aio:1.35.0
+    restart: unless-stopped
+    container_name: sub-wave
+    # ADMIN_USER=admin, ADMIN_PASS=<generated>: the controller's HTTP Basic
+    # admin gate, which is the whole of SUB/WAVE's authentication.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # The image sets NODE_ENV=production and refuses to boot without the
+      # admin pair above.
+      - NODE_ENV=production
+      - TZ=${TZ:-UTC}
+      # Absolute URLs in OG tags, the manifest and the sitemap; the engine
+      # fills PA_PUBLIC_URL with the project's own address.
+      - SITE_URL=${PA_PUBLIC_URL}
+      # The all-in-one container runs the lean in-process analyzer; no sidecar
+      # to reach.
+      - ANALYZE_PYTHON=/opt/analyzer/venv/bin/python
+    volumes:
+      - subwave-state:/var/sub-wave
+    ports:
+      # Caddy is the only listener; the domain's proxy rules reach it here.
+      - "7700:80"
+
+volumes:
+  subwave-state: {}

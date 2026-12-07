@@ -1,0 +1,55 @@
+# The API's panelalpha profile. The repository's application.yml has no
+# datasource, no Redis address and no app.jwt / app.otp / app.qr / app.mail
+# values -- those exist only in application-dev.yml, which also seeds demo
+# accounts -- so a non-dev profile needs all of them named here.
+#
+# POSTGRES_PASSWORD and APP_JWT_SECRET come from
+# ~/.panelalpha/gymsynk/secrets.env through the api service's env_file, and are
+# read as Spring placeholders at startup, so nothing per account is in the
+# image or in the compose file.
+spring:
+  datasource:
+    url: jdbc:postgresql://db:5432/gymsynk
+    username: gymsynk
+    password: ${POSTGRES_PASSWORD}
+  data:
+    redis:
+      host: redis
+      port: 6379
+      # No AUTH: the redis service is on the project's own compose network and
+      # publishes nothing.
+      password: ""
+  jpa:
+    show-sql: false
+  mail:
+    # Only the member OTP and receipt mail use SMTP; staff sign-in does not.
+    # With no Resend key every send fails and nothing else does.
+    host: smtp.resend.com
+    port: 465
+    username: resend
+    password: ${RESEND_API_KEY:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+        transport:
+          protocol: smtp
+
+app:
+  jwt:
+    secret: ${APP_JWT_SECRET}
+    access-ttl-minutes: 15
+    refresh-ttl-days: 30
+  qr:
+    token-ttl-seconds: 120
+  otp:
+    ttl-seconds: 300
+    max-requests-per-10min: 3
+  mail:
+    from: GymSynk <noreply@gymsynk.local>
+  cors:
+    # The staff portal calls the API through the web service's own /api/v1
+    # rewrite, so it is same-origin; this only has to name the public URL.
+    allowed-origins: ${PA_PUBLIC_URL:http://localhost:3000}

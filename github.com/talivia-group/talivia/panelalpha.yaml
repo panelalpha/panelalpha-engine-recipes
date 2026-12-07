@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Talivia is a self-hosted product-analytics and revenue-attribution platform
+  (Next.js 16 on :3000, Prisma over PostgreSQL 17): web analytics, session
+  replay, shared dashboards, and customer revenue imported from Stripe,
+  LemonSqueezy, Polar, Dodo, Yolfi or its manual payment API. The repository's
+  docker-compose.yml builds the image from source and runs postgres:17-alpine
+  beside it on the talivia-oss-postgres-data volume, and that is what this
+  recipe keeps: same build, same database, same volume name, so a project that
+  already deployed the stock compose keeps its data.
+
+  The checkout has no browser way to create a user. src/app/login/ is the only
+  authentication screen (a username and a password, and the site root redirects
+  there); there is no register or sign-up route, no first-run form that makes
+  the first visitor an admin, and POST /api/users -- the only way an account is
+  added -- refuses an unauthenticated caller (canCreateUser). The one account a
+  fresh database has comes from the baseline migration itself
+  (prisma/migrations/0001_oss_baseline/migration.sql inserts user "admin" with
+  the bcrypt hash of "admin"; the README tells you to sign in with it and
+  change it), and the app takes no environment variable for it -- only
+  DATABASE_URL, APP_SECRET and the optional COINGECKO_API_KEY are read. So the
+  login a visitor gets from GET /projects/{name}/app-credentials has to be put
+  on that account, and this recipe does it with the app's own API rather than a
+  database write.
+
+  A one-shot `seed` service runs in the same image, with no published port,
+  before the app service starts (overrides/docker-compose.yml). It runs the
+  app's own start path -- `pnpm start-docker`, which is what the image's CMD
+  runs: check-env, then check-db (prisma migrate deploy), then the standalone
+  Next server -- on 127.0.0.1, and then walks the login form's own endpoints:
+  POST /api/auth/login as the bootstrap admin/admin, POST /api/users/{id} to
+  rename it when the engine's username is not "admin", and POST
+  /api/me/password to replace the published password with the generated one,
+  then POST /api/auth/login again with the new login to prove it works. It is
+  idempotent and leaves an account alone otherwise: a redeploy whose generated
+  password already signs in changes nothing, and an account whose password was
+  changed outside the engine is only reported, never reset. The app service
+  depends on the seed completing, so the login page never has the published
+  admin/admin working behind it while the deploy is up.
+
+  APP_SECRET (32+ bytes; it signs sessions and encrypts saved provider
+  credentials) is generated once by hooks/prepare.sh into
+  ~/.panelalpha/talivia/secrets.env and kept, because ~/project is emptied on
+  every deploy and a new secret would sign everybody out and make the stored
+  Stripe/Polar/Dodo/LemonSqueezy/Yolfi credentials unreadable. The engine's
+  credentials file (~/.panelalpha/app-credentials.env) is the seed's env_file;
+  GET /projects/{name}/app-credentials returns the login.
+
+  There is nothing to close: no setup or installer route, no registration, and
+  further accounts are created by the admin on Settings -> Account. Session
+  replay and the tracker endpoints (/script.js, /api/send) answer anonymously
+  by design -- they are what a website being measured talks to. COINGECKO_API_KEY
+  is unset, so crypto revenue is shown without exchange-rate conversion.
+credentials:
+  login_path: /login
+  fields:
+    TALIVIA_ADMIN_USERNAME: {kind: username, value: admin}
+    TALIVIA_ADMIN_PASSWORD: {kind: password}

@@ -1,0 +1,38 @@
+# Compose-replace: the repository is velociraptor's Go module, whose plain
+# `go build` fails on the asset files its mage build generates (fileb0x, after
+# an npm build of the GUI). Runs the official server image of the current
+# release:
+#   - server.config.yaml (keys, certificates) and the datastore on named volumes
+#   - user `admin` from ~/.panelalpha/app-credentials.env (the engine's),
+#     added by the image's entrypoint when it first writes the config
+#   - only the GUI is published; it speaks TLS (port_scheme: https)
+services:
+  app:
+    image: ghcr.io/velocidex/velociraptor-server:0.77.3
+    restart: unless-stopped
+    env_file:
+      # Missing file aborts `up` rather than starting without an admin.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # Hostname of the client frontend in the generated config; the GUI's
+      # public_url is ${PA_PUBLIC_URL} (init.vql).
+      VELOCIRAPTOR_HOSTNAME: ${PA_PUBLIC_HOST}
+      VELOCIRAPTOR_FRONTEND_PORT: "8000"
+      VELOCIRAPTOR_GUI_PORT: "8889"
+      VELOCIRAPTOR_DATASTORE_PATH: /datastore/
+      VELOCIRAPTOR_CONFIG_PATH: /etc/velociraptor/server.config.yaml
+      # No client packages on first start: they would point at :8000, which
+      # this project does not publish.
+      VELOCIRAPTOR_NO_INITIALIZE: "TRUE"
+    volumes:
+      - config:/etc/velociraptor
+      - datastore:/datastore
+      - ./panelalpha/velociraptor/init.vql:/bin/init.vql:ro
+    ports:
+      # TLS only; the engine's proxy speaks https to it (port_scheme).
+      - "8889:8889"
+    mem_limit: 1g
+
+volumes:
+  config: {}
+  datastore: {}

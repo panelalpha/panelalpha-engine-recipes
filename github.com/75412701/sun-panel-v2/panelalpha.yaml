@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Sun-Panel v2 is a self-hosted navigation panel, homepage and bookmark
+  manager: one Go binary on :3002 serving the Vue SPA built from `src/`, with
+  the SQLite database in `database/`, uploaded files in `uploads/` and its
+  settings in `conf/conf.ini`. The repository's docker-compose.yml runs
+  ghcr.io/75412701/sun-panel-v2:latest with those three directories on bind
+  paths inside the checkout, which a redeploy empties, so this recipe runs the
+  current release (1.3.6, the version in `service/assets/version`) with the
+  same three directories on named volumes.
+
+  == Why the login has to be generated ==
+
+  Authentication is the only door and it has no handle on the visitor's side.
+  An empty database makes the application create its own admin on start-up --
+  `NotFoundAndCreateUser()` in `initialize/database/connect.go` inserts the
+  user `admin` with the password `123456`, which README.md prints -- and there
+  is no way to create an account in the browser afterwards: the SPA carries a
+  register view (`src/views/register/index.vue`) but `src/router/index.ts`
+  gives it no route, the login page's register button is commented out
+  (`src/views/login/index.vue`), and the API has no `/register/*` endpoint at
+  all (`router/system/A_ENTER.go` registers login, user, file, notice, module,
+  monitor, system-setting and ping only). There is no first-run wizard either,
+  so the shipped `admin`/`123456` pair -- the password every public deployment
+  of this fork shares -- is what a visitor would otherwise sign in with.
+
+  A one-shot `seed` service (overrides/docker-compose.yml) therefore runs the
+  image privately, with no published port, against the same volumes: it starts
+  the binary so it creates the database and that admin, then calls the
+  application's own API -- `POST /api/login` with `123456`, then
+  `POST /api/user/updatePassword` with the token it got back -- to put the
+  password the engine generated on the account (`credentials:` below, written
+  to ~/.panelalpha/app-credentials.env). The app service publishes :3002 only
+  after the seed exited, so the shipped password is never reachable from
+  outside. On a database that is already seeded the seed only signs in to
+  prove it; a password changed later inside the app is not overwritten (the
+  seed says so and leaves it alone). The login is returned by
+  GET /projects/{name}/app-credentials (MCP app_credentials_get).
+
+  The SPA uses hash routing, so the login page is /#/login and after signing
+  in the browser lands on /#/ (the panel). `admin` is the only account the
+  application will ever have: further users exist only through a registration
+  route this fork does not ship.
+credentials:
+  login_path: /#/login
+  fields:
+    SUNPANEL_ADMIN_USER: {kind: username, value: admin}
+    SUNPANEL_ADMIN_PASSWORD: {kind: password}

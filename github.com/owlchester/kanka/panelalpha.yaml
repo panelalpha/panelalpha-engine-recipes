@@ -1,0 +1,103 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Kanka, a Laravel 13 worldbuilding and tabletop RPG campaign manager. The
+  repository's only compose file is its Laravel Sail workstation stack, so the
+  shipped laravel recipe builds it (Composer and the Vite build on the host)
+  and keeps Sail's minio, thumbor and thumbor-nginx as sidecars. An engine
+  that reads Sail's `laravel.test` as a test service drops mariadb, redis and
+  meilisearch as its test suite and adds its own MariaDB (`db`); one that
+  reads it as the app keeps them. Every deploy failed at the pull: minio/minio
+  is gone from Docker Hub, the pinned RELEASE.2024-07-15T19-02-30Z tag with
+  it.
+
+  overrides/docker-compose.override.yml keeps MinIO and Thumbor (which only
+  resizes what is in MinIO) out of `up` with a profile nobody activates and
+  takes them out of the app's depends_on, and adds Meilisearch for the
+  full-text search: pinned, with its master key generated once by
+  hooks/prepare.sh into ~/.panelalpha/kanka. Where Sail's meilisearch is
+  kept, the recipe's environment replaces Sail's, whose `password` key
+  production Meilisearch refuses. It also puts storage/app on a named
+  volume, so uploads and the Passport keys survive a redeploy. The database
+  is Sail's mariadb where it is kept, else the strategy's `db`. The cache is
+  the file store (Kanka's only other Redis user is the hosted site's
+  subscription lock). Storage is the local disk:
+  FILESYSTEM_DRIVER=public for the main images and the gallery, and, because
+  entity files, editor uploads and exports name the `s3` disk in code, a build
+  step wraps config/filesystems.php (files/panelalpha/filesystems.php) so
+  that `s3` is the same local public disk. With no THUMBOR_KEY Kanka links
+  the images themselves. Kanka's .gitignore leaves out public/.htaccess, so
+  files/public/.htaccess is Laravel's stock one; without it Apache answered
+  404 for every path but /.
+
+  On install and upgrade, after migrate: Kanka's own DatabaseSeeder (entity
+  types, roles, visibilities, themes; what `kanka:install` seeds, and every
+  seeder checks before it writes), the Meilisearch index settings, and (on
+  install) the Passport personal access client the API token page needs.
+  Broadcasting (Reverb) is off and queued jobs run inline. The default branch
+  is `develop`, where every artisan command refuses to run without
+  APP_IGNORE_DEVELOP_WARNING (the build gets it inline, as it runs without
+  the recipe's env). A visitor registers on /register (open, no e-mail
+  verification) and lands in a first campaign Kanka creates; mail goes to
+  the log.
+extends: laravel
+env:
+  # env replaces the laravel recipe's env wholesale, so these two are repeated.
+  APP_ENV: production
+  LOG_CHANNEL: stderr
+  APP_DEBUG: 'false'
+  APP_NAME: Kanka
+  # The default branch is develop; without this every artisan command throws.
+  APP_IGNORE_DEVELOP_WARNING: 'true'
+  # The engine's proxy, on the account's private network.
+  TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+  # No MinIO: the default disk is local, and files/panelalpha/filesystems.php
+  # points the `s3` disk at it too. No Thumbor: images are linked directly.
+  FILESYSTEM_DRIVER: public
+  THUMBOR_KEY: ''
+  # No Redis (.env.example points the cache at it): the file store.
+  CACHE_DRIVER: file
+  # Reverb is not running; broadcasting to it would fail every save.
+  BROADCAST_DRIVER: 'null'
+  # No worker: jobs (and Scout's indexing) run in the request.
+  QUEUE_DRIVER: sync
+  SCOUT_QUEUE: 'false'
+  # No SMTP; registration needs no delivered mail.
+  MAIL_DRIVER: log
+  MAIL_MAILER: log
+commands:
+  # The build runs without the recipe's env and without .env, so artisan's
+  # develop-branch guard, and spatie/laravel-backup refusing a null
+  # notification address (APP_EMAIL, you@example.com in .env.example), would
+  # stop package discovery here.
+  - id: package-discover
+    stage: build
+    run: 'APP_IGNORE_DEVELOP_WARNING=true APP_EMAIL="${APP_EMAIL:-you@example.com}" composer run-script --no-interaction post-autoload-dump'
+    optional: true
+  - id: s3-on-local-disk
+    stage: build
+    description: 'Wraps config/filesystems.php so the s3 disk Kanka names in code is the local public disk; the repository''s MinIO image no longer exists.'
+    run: 'if [ -f panelalpha/filesystems.php ]; then mv config/filesystems.php panelalpha/kanka-filesystems.php && mv panelalpha/filesystems.php config/filesystems.php; fi'
+  - id: seed
+    stage:
+      - install
+      - upgrade
+    description: 'Kanka''s boilerplate (entity types, roles, visibilities, themes, tiers), as kanka:install seeds it; each seeder checks before it writes.'
+    run: 'php artisan db:seed --force --no-interaction'
+    timeout: 600
+  - id: search-index
+    stage:
+      - install
+      - upgrade
+    description: 'Creates the Meilisearch entities index with the filterable campaign_id the full-text search filters on.'
+    run: 'php artisan scout:sync-index-settings --no-interaction'
+    optional: true
+  - id: passport-keys
+    stage: start
+    description: 'The API''s signing keys, kept on the storage/app volume (storage/ itself is re-cloned with the checkout).'
+    run: 'mkdir -p storage/app/.passport && { test -s storage/app/.passport/oauth-private.key || { php artisan passport:keys --force --no-interaction && mv storage/oauth-private.key storage/oauth-public.key storage/app/.passport/; }; } && ln -sf app/.passport/oauth-private.key storage/oauth-private.key && ln -sf app/.passport/oauth-public.key storage/oauth-public.key'
+    optional: true
+  - id: passport-client
+    stage: install
+    description: 'The personal access client the API token page creates tokens with.'
+    run: 'php artisan passport:client --personal --name=Kanka --no-interaction'
+    optional: true

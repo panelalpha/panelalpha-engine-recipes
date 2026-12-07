@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  SUB/WAVE is a personal internet radio station (icecast + Liquidsoap, a Node
+  controller that runs the AI DJ, a Next.js web UI behind Caddy). The station
+  has exactly one account and it is not created in the browser: the controller
+  takes ADMIN_USER and ADMIN_PASS from its environment and refuses to boot
+  without them when NODE_ENV=production, and every admin route, the admin API
+  and the onboarding wizard's save all check that pair over HTTP Basic. There
+  is no sign-up, no first-run "create the owner" form and no way to add a user
+  from the UI, which is why this recipe declares the admin login as the
+  engine's credentials.
+
+  The repository's own docker-compose.yml runs the split stack (caddy,
+  broadcast, controller, web, router, analyzer, docker-socket-proxy) with
+  `build:` blocks, a `./state` bind mount and only Caddy on a host port. This
+  recipe is a compose-replace that runs the project's own published
+  all-in-one image of the current release, ghcr.io/perminder-klair/subwave-aio
+  — the same five services (icecast2 + Liquidsoap, controller, web UI, music
+  router, lean in-process analyzer) under one supervisor behind a loopback
+  Caddy on :80, which is the install shape the project ships for one-container
+  hosts (Unraid). State (SQLite library, settings, setup-config, jingles) lives
+  on the named volume subwave-state at /var/sub-wave, so a redeploy keeps it.
+
+  The admin login reaches the container through the engine's
+  ~/.panelalpha/app-credentials.env as the compose `env_file`, is returned by
+  GET /projects/{name}/app-credentials, and is what the web console's sign-in
+  form (the app's only login page, /admin) accepts. Changing ADMIN_PASS in the
+  project's env_vars and redeploying replaces it; nothing else creates users.
+
+  A station with no music source sends every signed-in admin to /onboarding,
+  the first-run wizard, so a one-shot `seed` service (same image, no published
+  port) saves the wizard's own "Demo library" choice through
+  POST /onboarding/save with that login — the app's documented way to run the
+  station before connecting a real library — and the console's Dash is what the
+  login lands on. The seed leaves any station that already has a music source
+  (the owner's Navidrome, Jellyfin, Plex or router plugin) and any wizard a
+  person already finished alone. The wizard's save endpoint requires the admin
+  pair, so the onboarding screen is never an open door.
+credentials:
+  login_path: /admin
+  fields:
+    ADMIN_USER: {kind: username, value: admin}
+    ADMIN_PASS: {kind: password}

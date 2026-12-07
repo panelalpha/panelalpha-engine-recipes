@@ -1,0 +1,80 @@
+# Compose-replace: upstream's deployment shape for v7, on the image upstream
+# publishes instead of a build of the checkout.
+#
+# Release v7 (#787) rewrote chibisafe into ONE application container: a
+# Nitro/Next.js frontend on :24424 in front of the Fastify/Prisma API, wired up
+# by s6 (docker/rootfs), with the SQLite database in /app/database and the
+# uploads in /app/uploads. docker/compose.yml in the repository is the same
+# stack with `build:` on docker/Dockerfile; docker-compose.coolify.yml is the
+# no-build variant.
+#
+# No build here, on purpose. docker/Dockerfile installs a pnpm monorepo (api,
+# frontend, then the Next build) and the recipe this replaces was written
+# because that build did not fit the account: "ResourceExhausted: cannot
+# allocate memory" in `yarn workspaces focus @chibisafe/next`. Upstream's
+# publish workflow (chibisafe/chibisafe tag=dev on Docker Hub, vX.Y.Z on a
+# release) already ships exactly this image, so a deploy is a pull. The tag
+# follows the repository's default branch; move it to vX.Y.Z once v7 is
+# released.
+#
+# The v6 recipe this file replaces ran upstream's docker-compose.example.yml on
+# chibisafe/chibisafe:v6.5.5 plus chibisafe/chibisafe-server:v6.5.5 and a caddy
+# service binding ./Caddyfile. Release v7 deleted both the example and the
+# Caddyfile, so `docker compose up` failed from then on with "the compose file
+# binds `Caddyfile` ... the repository has no `Caddyfile`".
+services:
+  chibisafe:
+    image: chibisafe/chibisafe:dev
+    restart: unless-stopped
+    # INSTANCE_ADMIN_USERNAME / INSTANCE_ADMIN_PASSWORD, generated once by the
+    # engine from the recipe's `credentials:` and kept with the project. Read
+    # from a file rather than written into this YAML so the password is not in
+    # a file inside the checkout. server.ts creates the admin only while the
+    # user table is empty, and throws on a first start without them.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # validate-env.mjs refuses a PUBLIC_ORIGIN that is not an https origin
+      # without a path or trailing slash, and the frontend builds every link
+      # and passkey/MCP origin from it. Not a real address and not meant to
+      # survive: ComposePlaceholders rewrites a bare http://localhost under an
+      # *_ORIGIN key to the account's own https URL before the stack starts.
+      PUBLIC_ORIGIN: http://localhost
+      # Also required by validate-env.mjs: at least 32 bytes, and no default in
+      # upstream's compose (${JWT_SECRET:?}) because sessions depend on it.
+      # ComposePlaceholders fills it from the account secret -- 48 hex
+      # characters, the same on every redeploy, so nobody is logged out by one.
+      JWT_SECRET: ${JWT_SECRET:?Set a random signing secret of at least 32 bytes}
+      # The engine's proxy is one hop in front of the app (account nginx vhost
+      # -> published port), which is what upstream's own compose assumes.
+      # Without it every client address the API sees is the proxy's.
+      FRONTEND_TRUST_PROXY_HOPS: "1"
+    volumes:
+      # Docker seeds both from the image on first use, and 1000:1000 is the uid
+      # the image runs as (USER node, initialize.sh chowns them anyway).
+      - chibisafe_database:/app/database
+      - chibisafe_uploads:/app/uploads
+    ports:
+      - "8000:24424"
+    # Upstream's own limits in docker/compose.yml (1g, 2 cpus). The container
+    # holds the API, the frontend and ffmpeg/exiftool thumbnail work.
+    mem_limit: 1g
+    cpus: 2
+
+  # Does nothing and exits 0. `docker compose up -d` returns when the container
+  # has started, not when the application answers, and chibisafe runs its Prisma
+  # migrations on a first start (initialize.sh, before the API binds). Gating a
+  # service on the app's healthcheck -- the image's own, /api/ready plus
+  # /auth/login -- is what makes the deploy finish with a site that serves.
+  ready:
+    image: chibisafe/chibisafe:dev
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+    depends_on:
+      chibisafe:
+        condition: service_healthy
+    mem_limit: 64m
+
+volumes:
+  chibisafe_database: {}
+  chibisafe_uploads: {}

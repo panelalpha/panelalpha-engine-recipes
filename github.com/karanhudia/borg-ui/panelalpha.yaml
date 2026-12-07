@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Borg UI is a web interface for BorgBackup (FastAPI backend, React frontend)
+  on :8081, with its SQLite database and generated secrets in /data and the
+  Borg cache in /home/borg/.cache/borg. The repository's docker-compose.yml
+  builds the image from source (a Node frontend build plus a Python
+  dependency install) and mounts the host's / as /local with the Docker socket
+  in privileged mode for host-wide backups; this recipe runs the published
+  ainullcode/borg-ui image of the current release, 2.4.11, with the two named
+  volumes and no host mounts, so "This machine" backs up what is inside the
+  account rather than the host.
+
+  Borg UI has no browser sign-up: the only first account is an admin the app
+  creates itself (username admin, password admin123 unless
+  INITIAL_ADMIN_PASSWORD sets another) and marks must_change_password, so a
+  first sign-in lands on a "set a new password" card instead of the dashboard.
+  A one-shot `seed` service starts the image privately (no published port) on
+  the same /data volume with INITIAL_ADMIN_PASSWORD from the login the engine
+  generates (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env), lets the app create the admin, signs in
+  at POST /api/auth/login and posts the app's own
+  POST /api/auth/password-setup/skip, so the generated login opens the
+  dashboard. The app service starts only after that; on an /data volume that
+  already has the admin, the seed signs in harmlessly, and an account whose
+  password the owner changed is left alone. ENABLE_STARTUP_LICENSE_SYNC=false
+  starts the instance on the Community plan without contacting the activation
+  service.
+credentials:
+  login_path: /login
+  fields:
+    # The app's admin username is fixed in create_first_user() and read from no
+    # environment variable; this names the login the seed and a visitor type.
+    BORG_UI_USERNAME: {kind: username, value: admin}
+    INITIAL_ADMIN_PASSWORD: {kind: password}

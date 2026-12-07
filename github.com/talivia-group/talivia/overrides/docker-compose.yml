@@ -1,0 +1,86 @@
+# Compose-replace: the repository's docker-compose.yml with one service added.
+# The app image is built from source as the repository does (its Dockerfile is
+# a three-stage pnpm/Next build and its CMD runs `pnpm start-docker`), PostgreSQL
+# stays on the talivia-oss-postgres-data volume so a project that deployed the
+# stock compose keeps its data, and the published port is still 3000.
+#
+# The added `seed` runs once, before the app publishes anything: a fresh
+# database has exactly one account, "admin" with the password "admin", inserted
+# by the baseline migration, and the app has no sign-up route and no first-run
+# form -- so the generated login (credentials: in panelalpha.yaml, read from
+# ~/.panelalpha/app-credentials.env) has to be put on that account. The seed
+# runs the app's own start path privately and uses the login form's own API, so
+# nothing is written to the database directly and no account is created twice.
+services:
+  seed:
+    # The same image the app runs: `pnpm start-docker` needs the standalone
+    # server, the prisma CLI and the app's own migrations, and the second build
+    # of the same context is a cache hit of the first.
+    build: .
+    restart: "no"
+    init: true
+    working_dir: /app
+    command: ["node", "panelalpha-seed.mjs"]
+    env_file:
+      # APP_SECRET, generated once by hooks/prepare.sh.
+      - ../.panelalpha/talivia/secrets.env
+      # TALIVIA_ADMIN_USERNAME / TALIVIA_ADMIN_PASSWORD, generated and kept by
+      # the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      DATABASE_URL: postgresql://talivia:talivia@postgres:5432/talivia_oss
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+      HOSTNAME: 127.0.0.1
+    volumes:
+      - ./panelalpha-seed.mjs:/app/panelalpha-seed.mjs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The Next server started privately by the seed, migrations included.
+    mem_limit: 1g
+
+  app:
+    build: .
+    init: true
+    restart: always
+    ports:
+      - "3000:3000"
+    env_file:
+      - ../.panelalpha/talivia/secrets.env
+    environment:
+      DATABASE_URL: postgresql://talivia:talivia@postgres:5432/talivia_oss
+      NEXT_TELEMETRY_DISABLED: "1"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1:3000/api/heartbeat"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    mem_limit: 1g
+
+  postgres:
+    image: postgres:17-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: talivia_oss
+      POSTGRES_USER: talivia
+      POSTGRES_PASSWORD: talivia
+    volumes:
+      # Unchanged from the repository's compose file: analytics history, the
+      # admin account and the saved payment-provider settings.
+      - talivia-oss-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+volumes:
+  talivia-oss-postgres-data: {}

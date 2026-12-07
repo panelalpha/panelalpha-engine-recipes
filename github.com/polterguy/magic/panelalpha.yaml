@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Magic Cloud is a .NET 10 backend — a Hyperlambda runtime with its own REST
+  endpoints and an MCP server — beside a React dashboard. This recipe runs the
+  repository's all-in-one image, `servergardens/magic-aio` (built from
+  `.do/Dockerfile.backend` and published for every release), pinned to the
+  current one, v24.5.0: the backend serves the compiled dashboard from
+  `/magic/files/etc/www` at its own root on :4444, so the page the visitor
+  loads and the API it calls share one origin. The repository's
+  docker-compose.yml runs the separate backend and nginx dashboard images on
+  two ports instead, and a dashboard loaded from the nginx one asks the
+  visitor to type the backend's address before it can sign anyone in. The four
+  named volumes upstream keeps are kept: etc (the dashboard, refreshed from
+  the image on every start), data (SQLite databases and uploads), config
+  (appsettings.json, which holds the JWT secret) and modules.
+
+  Until `POST /magic/system/config/setup` has run, the JWT secret is a
+  placeholder and the backend accepts the hard-coded root/root login, so that
+  first visitor can create the root account. A public preview must not sit in
+  that state, so a one-shot `seed` service runs the image privately (no
+  published port) against the same volumes, signs in as root/root and calls
+  that endpoint with the login the engine generates (`credentials:` below:
+  username root, an e-mail and a password, written to
+  ~/.panelalpha/app-credentials.env before the hook runs), which rotates the
+  JWT secret and sets the root password; the app service publishes its port
+  only after that. root/root then answers 401. An installation already set up
+  is left alone: the endpoint answers 409 and a password changed later under
+  My profile is not overwritten. GET /projects/{name}/app-credentials returns
+  the login; the site's root path renders the sign-in form for a visitor who
+  is not signed in, and the dashboard follows the sign-in.
+credentials:
+  login_path: /
+  fields:
+    MAGIC_ADMIN_USERNAME: {kind: username, value: root}
+    MAGIC_ADMIN_PASSWORD: {kind: password}

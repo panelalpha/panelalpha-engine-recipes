@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Xavia OTA is a self-hosted Over-The-Air update server for Expo and React
+  Native apps: a Next.js server on :3000 that serves the admin UI (login,
+  dashboard, releases) and the expo-updates protocol (/api/manifest,
+  /api/assets, /api/upload, /api/rollback).
+
+  == Why a compose file of our own ==
+
+  The repository has no root compose file; containers/prod/docker-compose.yml
+  runs only the published image (2.0.3, April 2025) and the app needs a
+  Postgres the engine does not supply (its `database:` provisions MySQL).
+  This recipe builds the repository's own dockerfile, so the checkout's code
+  ships — HEAD is newer than the published image and carries its security fix
+  — and runs it beside Postgres 14, whose schema is the repository's own
+  containers/database/schema applied by initdb on the named volume
+  (releases and releases_tracking; nothing else to migrate). Release bundles
+  are on the xavia-releases volume (BLOB_STORAGE_TYPE=local), so they survive
+  a redeploy; the Postgres password is generated once into
+  ~/.panelalpha/xavia-ota/db.env and reused.
+
+  == The login ==
+
+  There is no account table and no registration of any kind: the entire admin
+  UI is behind one password at / (a single "Enter admin password" field),
+  which pages/api/login.ts compares with the ADMIN_PASSWORD environment
+  variable. A fresh deploy has no ADMIN_PASSWORD, so /api/login answers 500
+  "Admin password not configured" and nobody can get in — a visitor has no
+  way to create a user. The engine therefore generates ADMIN_PASSWORD
+  (`credentials:` below, written to ~/.panelalpha/app-credentials.env, the
+  app's env_file), and the visitor signs in at / with it. The password can be
+  replaced by setting ADMIN_PASSWORD in the project's environment and
+  redeploying; it is held in the browser as localStorage.isAuthenticated, so
+  the app's own "Log out" clears it.
+
+  UPLOAD_KEY is generated once by hooks/prepare.sh into
+  ~/.panelalpha/xavia-ota/upload.env: /api/upload rejects every release whose
+  key does not match it, so without one the server could take no update. It
+  is what the owner puts in their React Native app's release-publishing
+  script (scripts/build-and-publish-app-release.sh). It is not part of
+  `credentials:`: the login form asks for the admin password alone, and a
+  second password-kind value shown beside it is one a visitor (or GO!'s
+  check) types into that form.
+
+  PRIVATE_KEY_BASE_64 (code signing) is left unset: it is read only when a
+  client sends expo-expect-signature, and signing is off unless the client
+  app ships the matching certificate, which only its owner can create.
+credentials:
+  login_path: /
+  fields:
+    ADMIN_PASSWORD: {kind: password}

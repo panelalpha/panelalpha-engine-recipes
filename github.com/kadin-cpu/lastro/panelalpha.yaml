@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Lastro is a warehouse stock and purchasing system: a Go API (chi + pgx) on
+  :8080, a React/Vite client served by nginx on :3000 that proxies /api/ to it
+  and a PostgreSQL database. The repository's docker-compose.yml is a
+  development setup: it publishes the database (5432), the API (8080) and a
+  demo Active Directory (GLAuth, 3893) beside the site, defaults its secrets to
+  dev-only values, and runs the API in development mode, which rejects nothing
+  but logs in plain text. This recipe runs the same three services built from
+  the repository — api, web, db on the lastro-db volume — with the datastore and
+  the API unpublished, the demo directory left out, and JWT_SECRET and the
+  database password generated per account by the engine.
+
+  A visitor cannot make their own login. The sign-in page links "Solicitar
+  acesso" (/solicitar-acesso, POST /api/v1/auth/register), but that only files
+  an access *request*: the account is stored with status 'pending' and
+  domain.User.CanSignIn answers pending_approval until a manager approves it
+  under /acessos, so a fresh deploy has nobody who can approve. The first
+  administrator comes from the app's own first-run bootstrap
+  (backend/cmd/api/main.go bootstrapAdmin): when the users table is empty it
+  creates one active admin from ADMIN_EMAIL and ADMIN_PASSWORD, and does
+  nothing on any later start, so a password the owner changes is never
+  overwritten. The engine generates that login (`credentials:` below, written
+  to ~/.panelalpha/app-credentials.env) and the api service reads the file, so
+  the admin exists as soon as the API first migrates.
+
+  A one-shot `ready` gate (overrides/docker-compose.yml, files/panelalpha-ready.sh)
+  signs in through the API's own /api/v1/auth/login with that login and exits
+  only once it answers 200 with a token; the `web` service depends on it
+  completing successfully, so the site is not created before the password is
+  known to work, and a deploy whose bootstrap failed fails instead of
+  publishing a login nobody can use. Registration stays exactly as the app
+  ships it: open, one request per visitor, still needing a manager's approval.
+credentials:
+  login_path: /login
+  fields:
+    ADMIN_EMAIL: {kind: email, value: 'admin@{host}'}
+    ADMIN_PASSWORD: {kind: password}

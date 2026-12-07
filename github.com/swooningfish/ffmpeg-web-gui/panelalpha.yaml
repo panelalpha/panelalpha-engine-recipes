@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  ffmpeg web gui uploads a video and converts it to HTML5 ready MP4 (H.264),
+  WebM and Ogg with a form for the size, bit rates, frame rate and audio, keeps
+  up to five stills from it, and writes a player page for the results. It is
+  plain PHP 8.4 with no framework and no database: Apache + mod_php serves
+  /app/upload-and-convert.php from the repository root, and the state is four
+  folders -- upload/, converted/, logs/ and jobs/, one JSON file per queued or
+  finished conversion. The repository's docker/Dockerfile installs ffmpeg and
+  pcntl and is built in two stages; a second service from the same image runs
+  src/worker.php, which converts the queue one job at a time so a long
+  conversion never holds a web request.
+
+  Access is one shared password, and the app has no accounts at all: there is
+  no sign-up, no register link and no first-run form, and src/views/setup.php
+  -- what a visitor sees before a password is set -- only tells the operator to
+  paste a bcrypt hash into config.local.php by hand. So a visitor cannot get in
+  by themselves, which is what this recipe is for. The app reads a hash
+  (config.php `password_hash`, FFMPEG_GUI_PASSWORD_HASH or the file named by
+  FFMPEG_GUI_PASSWORD_HASH_FILE) and has no CLI, API or env that takes the
+  plaintext, so files/docker/panelalpha-password.sh -- the app container's
+  command -- hashes the engine-generated password with the app's own
+  password_hash() as the container starts and starts Apache with it. The
+  engine's values stay out of the image and out of the command line, and a
+  password changed in the app is not what this writes over: the container
+  re-hashes from ~/.panelalpha/app-credentials.env on every start, which is
+  the account's login as GET /projects/{name}/app-credentials reports it.
+
+  overrides/docker-compose.yml runs that Dockerfile's `production` target
+  rather than the repository's docker-compose.yml, which builds the `test`
+  target: that one bakes the public password `test-password` into the image
+  and publishes on 127.0.0.1:8080 only. Uploads, conversions, logs and the job
+  queue are named volumes here, so they survive a redeploy, which wipes
+  ~/project. FFMPEG_GUI_JOB_RETENTION_DAYS prunes finished conversions after 7
+  days, the app's own default.
+credentials:
+  # DirectoryIndex upload-and-convert.php answers / with the login form; the
+  # form posts back to the same page.
+  login_path: /
+  fields:
+    # A single shared password: there is no user name and no e-mail to type.
+    FFMPEG_GUI_PASSWORD: {kind: password}

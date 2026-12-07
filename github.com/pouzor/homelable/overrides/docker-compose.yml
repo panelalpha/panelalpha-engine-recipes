@@ -1,0 +1,53 @@
+# Compose-replace: upstream's file builds three images from source (pip install
+# of the backend requirements, a Vite build of the SPA) and publishes the MCP
+# server on 8001. This runs the current release's own images for the two
+# services a deployment serves, and nothing else.
+services:
+  backend:
+    image: ghcr.io/pouzor/homelable-backend:3.8.0
+    restart: unless-stopped
+    env_file:
+      # AUTH_USERNAME=admin, AUTH_PASSWORD=<generated>, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    # The app holds only a bcrypt hash (AUTH_PASSWORD_HASH) and nothing hashes
+    # the engine's password before this container starts, so it hashes it here
+    # with the bcrypt the image already ships, and exports the result where
+    # app/core/config.py reads it. Re-hashed on every start from the same
+    # password, so a restart changes nothing.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        AUTH_PASSWORD_HASH=$$(python -c 'import bcrypt, os; print(bcrypt.hashpw(os.environ["AUTH_PASSWORD"].encode(), bcrypt.gensalt()).decode())')
+        export AUTH_PASSWORD_HASH
+        exec uvicorn app.main:app --host 0.0.0.0 --port 8000
+    environment:
+      SQLITE_PATH: /app/data/homelab.db
+      # The repository's published placeholder: the engine replaces it with a
+      # per-account secret, so session JWTs are not signed with a value in git.
+      SECRET_KEY: change_me_in_production
+      # The SPA reaches /api same-origin through the frontend; this is for a
+      # client calling the API directly.
+      CORS_ORIGINS: '["${PA_PUBLIC_URL:-http://localhost:3000}"]'
+    volumes:
+      - backend_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    mem_limit: 512m
+
+  frontend:
+    image: ghcr.io/pouzor/homelable-frontend:3.8.0
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  backend_data: {}

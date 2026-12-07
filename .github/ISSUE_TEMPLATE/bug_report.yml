@@ -1,0 +1,109 @@
+name: "Report a broken recipe"
+description: "An app with a recipe here does not deploy, does not start or does not work as expected."
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time to report a broken recipe.
+
+        > **Found a security vulnerability?** Do **not** report it here.
+        > Report it privately: [manage.panelalpha.com/contact](https://manage.panelalpha.com/contact).
+
+        > **The problem is not about one app?** Report it in the
+        > [PanelAlpha Engine repository](https://github.com/panelalpha/panelalpha-engine/issues).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched the existing issues and this has not been reported yet.
+          required: true
+        - label: I ran `pae recipes:update` on the engine and the problem is still there.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true
+
+  - type: input
+    id: repository
+    attributes:
+      label: App repository
+      description: The Git address the project was deployed from.
+      placeholder: "e.g. https://github.com/umami-software/umami"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected to happen instead.
+      placeholder: "When I deploy ..., the app ... . I expected ... ."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact steps, so we can see the problem too.
+      placeholder: |
+        1. Deploy https://github.com/org/app on the engine
+        2. Open the site and sign in with the login the engine shows
+        3. See the error
+    validations:
+      required: true
+
+  - type: input
+    id: engine-version
+    attributes:
+      label: Engine version
+      description: "Output of `pae system:version` on the server."
+      placeholder: "e.g. 2.5.0"
+    validations:
+      required: true
+
+  - type: textarea
+    id: recipes-status
+    attributes:
+      label: Recipes status
+      description: "Output of `pae recipes:status` on the server."
+      render: shell
+    validations:
+      required: false
+
+  - type: dropdown
+    id: host-os
+    attributes:
+      label: Server operating system
+      options:
+        - Debian 12
+        - Debian 13
+        - Ubuntu 22.04
+        - Ubuntu 24.04
+        - Ubuntu 26.04
+        - Other (describe below)
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Deploy log or other output
+      description: |
+        Paste the deploy log, error messages or command output.
+        This is shown as code, so you do not need backticks.
+        Remove tokens, passwords and anything else secret.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Screenshots, related issues, workarounds you tried.
+    validations:
+      required: false

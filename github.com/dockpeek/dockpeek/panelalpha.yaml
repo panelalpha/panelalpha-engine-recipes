@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Dockpeek is a dashboard over a Docker daemon: the containers it runs, their
+  published ports and Traefik links, their logs, and whether their images are
+  behind. A Flask application on :8000 (gunicorn, gevent) with no database and
+  no files to keep; the compiled Tailwind CSS is committed, so the published
+  image is the whole application and nothing has to be built.
+
+  There is no user database either, and no way for a visitor to make one:
+  dockpeek has exactly one account, described by USERNAME and PASSWORD, and
+  auth.py compares the login form against it on every request. Registration is
+  not a feature that can be closed, it does not exist. With USERNAME and
+  PASSWORD unset the application refuses to start (config.py), and
+  DISABLE_AUTH=true turns the login off entirely -- neither is what this recipe
+  does. The repository's docker-compose.yml ships a hard-coded admin/admin,
+  which is the same login on every copy of the app; this recipe takes the
+  engine's generated login instead (`credentials:` below: username admin and a
+  password, written to ~/.panelalpha/app-credentials.env) and hands it to the
+  container as env_file, so GET /projects/{name}/app-credentials returns the
+  login that works and a visitor signs in at /login.
+
+  == Why compose-replace ==
+
+  Upstream's compose file runs dockpeek/dockpeek:latest (a moving tag), hard-
+  codes the login and publishes :3420. This recipe pins the current release,
+  v1.7.3, publishes :8000 and reads the login from the engine's env file.
+  SECRET_KEY, which signs the session cookie, cannot be generated per start: a
+  new one on every restart signs everybody out, so hooks/prepare.sh generates
+  it once into ~/.panelalpha/dockpeek/secrets.env and the container reads it
+  from there.
+
+  The Docker socket is not mounted. The engine deliberately refuses to hand a
+  tenant app the daemon socket: MountSourcePolicy strips a
+  /var/run/docker.sock mount from the run file, and the same is true of a
+  socket proxy, which would need the socket itself. So the dashboard comes up
+  with no Docker host to read and renders an empty container table -- the
+  login is what this recipe is for, and the UI around it renders normally. An
+  operator who wants it to list containers points DOCKER_HOST_1_URL at a
+  socket proxy through the project's env vars.
+
+  Nothing is reachable without the login: /health is the only public route,
+  and it answers a status document, not container data.
+credentials:
+  login_path: /login
+  fields:
+    USERNAME: {kind: username, value: admin}
+    PASSWORD: {kind: password}

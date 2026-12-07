@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Anysub (formerly Whishper) turns audio and video into subtitles: a SvelteKit
+  web app on :3000 with SQLite on the database volume, plus an inference
+  worker that transcribes and keeps its models on the model-cache volume. The
+  repository's compose.yaml already runs the published images of the current
+  release (ghcr.io/pluja/anysub:4.4.0 and ghcr.io/pluja/anysub-worker:4.4.0),
+  but a fresh install has no account and no way for a visitor to make one:
+  /setup asks for a setup code that the web container prints only in its own
+  log, and once the owner exists sign-up is off (better-auth
+  disableSignUp: true; the docs say it is "the only account: there's no
+  sign-up"). So a plain deploy stops on the setup screen.
+
+  == What the recipe supplies ==
+
+  1. A one-shot `seed` service runs the same web image with no published port,
+     so nobody else can claim the instance. The setup code lives only in the
+     running server's memory, so the seed starts the image's own server itself,
+     reads the code from that server's log and submits the app's own /setup
+     form (POST /setup with setupCode, name, email, password) using the login
+     the engine generated into ~/.panelalpha/app-credentials.env
+     (credentials: below; GET /projects/{name}/app-credentials returns it). It
+     then signs in through POST /login, the form a visitor uses, and stops. The
+     owner is written by the app itself, admin role included, so no database
+     rows are touched from outside and registration is never opened.
+  2. `web` starts only after the seed exits, then publishes :3000 once its own
+     healthcheck passes; `ready` makes `compose up -d` wait for that. The owner
+     exists, so /setup redirects to /login and the visitor signs in.
+  3. Idempotent: on a redeploy /login answers instead of redirecting, so the
+     seed only checks that the stored login still signs in and never replaces a
+     password the owner changed in the app.
+
+  BETTER_AUTH_URL is the engine's public URL so session cookies are Secure and
+  better-auth trusts the address visitors type. The worker runs as upstream
+  ships it (CPU, local models); it downloads a model on first transcription.
+credentials:
+  login_path: /login
+  fields:
+    ANYSUB_OWNER_EMAIL: {kind: email, value: 'admin@{host}'}
+    ANYSUB_OWNER_PASSWORD: {kind: password}

@@ -1,0 +1,58 @@
+# Compose-replace: the repository's Dockerfile builds Oblecto-Web and
+# jellyfin-web from submodules before the server bundle, which is not something
+# a deploy should pay for. This runs the image upstream publishes for the
+# current code and gives the account a login:
+#   - /etc/oblecto (config, signing secret, SQLite database, artwork, logs,
+#     federation keys) on the oblecto-data volume, so a redeploy keeps them
+#   - `seed` runs `oblecto init` and `oblecto adduser` with the engine's login
+#     BEFORE the app publishes its port, so /web/login never offers an app
+#     nobody can sign in to
+services:
+  # One-shot, no published port. The image's entrypoint is replaced: it would
+  # exec the server, and this container only writes the config and the account.
+  seed:
+    image: ghcr.io/robinp7720/oblecto:master
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # OBLECTO_ADMIN_USERNAME / OBLECTO_ADMIN_PASSWORD / OBLECTO_ADMIN_EMAIL,
+    # generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - oblecto-data:/etc/oblecto
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  oblecto:
+    image: ghcr.io/robinp7720/oblecto:master
+    restart: unless-stopped
+    stop_grace_period: 30s
+    volumes:
+      - oblecto-data:/etc/oblecto
+    ports:
+      - "8080:8080"
+    # The image's own health check polls /auth/login-options every 30s after a
+    # 60s start period; these are tighter so `up -d` returns sooner.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/auth/login-options').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once Oblecto answers.
+  ready:
+    image: ghcr.io/robinp7720/oblecto:master
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      oblecto:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  oblecto-data: {}

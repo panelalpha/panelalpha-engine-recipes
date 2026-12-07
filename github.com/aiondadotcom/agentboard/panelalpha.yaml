@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Agentboard is a realtime kanban board for AI agents: one Node/Express process
+  on :3000 serving the static UI from public/, a REST API under /api, an MCP
+  endpoint at /mcp and a GraphQL websocket at /graphql, with everything in a
+  single SQLite file. The engine already deploys it — package.json's `express`
+  dependency makes it the Express recipe, which compiles it on the host
+  (`npm ci`, `npm run build` = tsc) and serves it from node:22-bookworm with
+  `npm start` and HOST=0.0.0.0 — so this file says nothing about the build.
+
+  What a plain deploy leaves out is the login. The session guard in
+  src/server.ts sends every request that asks for HTML to /login.html, which
+  wants the "admin key", a single shared secret. With ADMIN_API_KEY unset the
+  server mints one on first start, keeps it in SQLite and prints it only to the
+  container log (the startup banner), so a visitor has no way in: there is no
+  sign-up, no registration route and no first-run admin form anywhere in the
+  app, and POST /api/auth/login compares nothing but that key. The engine now
+  generates it (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env and returned by
+  GET /projects/{username}/app-credentials), the compose override hands it to
+  the container as ADMIN_API_KEY, and src/server.ts writes it to SQLite on
+  every start — so the key from the first deploy still works after a redeploy.
+  Sign in at /login.html with it; the form's hidden username field is not
+  checked.
+
+  The override also moves the database off the re-cloned checkout: DB_PATH
+  points at /app/data on the named volume agentboard-data instead of
+  agentboard.db inside the image, so projects and tickets survive both a
+  redeploy and the zero-downtime swap (the engine points the second copy's
+  volumes at the running project's). PUBLIC_URL is the account's public origin,
+  which the app puts in HTML-draft preview links. A healthcheck on /login.html
+  plus a `ready` gate hold `docker compose up -d` until the server answers.
+credentials:
+  login_path: /login.html
+  fields:
+    ADMIN_API_KEY: {kind: password}

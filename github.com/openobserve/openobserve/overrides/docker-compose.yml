@@ -1,0 +1,49 @@
+# Compose-replace: the repository has no compose file or runnable Dockerfile
+# (deploy/build/ builds web/dist with npm first, then ~1.5M lines of Rust with
+# lto in CI), and the Rust recipe's `cargo build --release` runs the engine's
+# 8 GB build container out of memory or past the 60-minute step limit. This
+# runs upstream's published image of the current release instead.
+services:
+  app:
+    image: public.ecr.aws/zinclabs/openobserve:v0.92.2
+    restart: unless-stopped
+    env_file:
+      # ZO_ROOT_USER_EMAIL / ZO_ROOT_USER_PASSWORD, the login the engine
+      # generates. A missing file aborts `up` rather than starting without one.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      ZO_DATA_DIR: /data
+      ZO_HTTP_PORT: "5080"
+      # Single node, local disk: no etcd/NATS, no S3.
+      ZO_LOCAL_MODE: "true"
+      ZO_LOCAL_MODE_STORAGE: disk
+      ZO_TELEMETRY: "false"
+    volumes:
+      # Metadata DB (SQLite), WAL, parquet files and caches.
+      - data:/data
+    ports:
+      - "5080:5080"
+    # Upstream's Kubernetes example limit. OpenObserve sizes its caches and
+    # memtables from the cgroup limit, so this is a budget, not just a cap.
+    mem_limit: 2g
+
+  # No-op gate: `compose up -d` returns once OpenObserve answers /healthz.
+  # The image is distroless (no shell, no curl), so the probe runs here.
+  ready:
+    image: curlimages/curl:8.22.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        i=0
+        until curl -fsS -o /dev/null http://app:5080/healthz; do
+          i=$$((i + 1))
+          [ "$$i" -ge 90 ] && { echo "OpenObserve did not answer /healthz in 180s"; exit 1; }
+          sleep 2
+        done
+    depends_on:
+      - app
+    mem_limit: 32m
+
+volumes:
+  data: {}

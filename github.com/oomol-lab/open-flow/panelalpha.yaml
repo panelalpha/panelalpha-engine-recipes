@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Open Flow is a workflow-automation platform: one Node server on :3000
+  serving the Workbench (React), the Control API and the MCP endpoint beside
+  it, with its Flows, Revisions, Runs, accounts and browser-session secret in
+  a SQLite database under /data/open-flow. The repository's
+  docker-compose.yml runs ghcr.io/oomol-lab/open-flow:latest with no
+  authentication configured, and an unclaimed Server does not show a login
+  page: it shows a one-time setup screen and prints the setup code into its
+  own startup log (operator.setup.required), so a bare deploy leaves every
+  visitor at a wall. There is no self-registration anywhere in the app --
+  Settings -> User management is where an administrator creates accounts,
+  with a password Server generates and shows once -- so the first account can
+  only come from the deployment itself.
+
+  Server's own documented way to configure it is the environment:
+  OPEN_FLOW_TOKEN (at least 32 UTF-8 bytes) locks authentication to the
+  environment, bypasses setup entirely, and is exactly what the login page's
+  "Administrator token login" form accepts; it also serves as the Control API
+  Bearer token. The value is a 40-character random token rather than the
+  engine's own 24-character password, because Server refuses anything shorter
+  than 32 UTF-8 bytes and exits, so the recipe's precheck hook generates it
+  once into ~/.panelalpha/open-flow/operator.env and `adopt_from` hands it to
+  the engine. From there it is the recipe's credential (`credentials:` below):
+  written to ~/.panelalpha/app-credentials.env, returned by
+  GET /projects/{name}/app-credentials, and the same on every redeploy -- one
+  token per account, with the sessions and Flows it protects still on the
+  open-flow-data volume.
+
+  Sign in at the root: the page opens on the email form, so click
+  "Administrator token login" beneath the password field and paste the token.
+  This recipe runs the published image of the current release, v0.1.0.
+
+  The Connector (Provider/Action catalog, Connections, Action execution) is a
+  separate service and is not part of this image: those capabilities answer
+  connector.unavailable until a Connector origin and token are set under
+  Settings. LLM configuration is independent of it.
+credentials:
+  login_path: /
+  adopt_from: .panelalpha/open-flow/operator.env
+  fields:
+    OPEN_FLOW_TOKEN: {kind: password}

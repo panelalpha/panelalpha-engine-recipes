@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  SerpBear is a search-engine rank tracker: a Next.js app on :3000 with its
+  SQLite database in /app/data. It has no accounts and no sign-up — there is no
+  register page, no users table and no first-run form, only a login page whose
+  `POST /api/login` compares the submitted pair with `USER_NAME` and `PASSWORD`
+  from the environment (`pages/api/login.ts`) — so a fresh deploy serves a login
+  form with nothing any visitor could create. The repository's compose file runs
+  `towfiqi/serpbear:latest` with `PASSWORD=${PASSWORD}` interpolated from a
+  `.env` seeded from `.env.example`, which ships `PASSWORD=0123456789` and a
+  fixed `SECRET`, so the login it would get is one the whole internet knows;
+  the engine's `.env` also sets `SECRET` from that template, and the JWT signing
+  key is what `utils/verifyUser.ts` checks every session against.
+
+  This recipe replaces that compose file: the published image of the current
+  release, 3.1.2, the database on a named volume (upstream's `serpbear_data`,
+  /app/data — `~/project` itself is emptied every deploy), `USER_NAME=admin` and
+  a generated `PASSWORD` handed to the container as
+  ~/.panelalpha/app-credentials.env (`credentials:` below; GET
+  /projects/{name}/app-credentials and MCP `app_credentials_get` return them),
+  and SerpBear's other two secrets, `SECRET` (the JWT signing key) and `APIKEY`
+  (the key cron.js uses against the app's own API), generated once into
+  ~/.panelalpha/serpbear/app.env so a redeploy keeps every session and the cron
+  job working. `NEXT_PUBLIC_APP_URL` is the site address, which the app uses for
+  Google Search Console and Google Ads redirect URLs behind a proxy.
+
+  The password cannot be changed in the app; setting PASSWORD in the project's
+  env vars and redeploying replaces it. Everything else — scraping API keys,
+  proxies, e-mail — is the admin's under Settings.
+credentials:
+  login_path: /login
+  fields:
+    USER_NAME: {kind: username, value: admin}
+    PASSWORD: {kind: password}

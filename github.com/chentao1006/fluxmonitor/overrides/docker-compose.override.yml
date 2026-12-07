@@ -1,0 +1,13 @@
+# Layered over the engine-generated `app` service (host-compiled Next.js
+# standalone, ./project mounted at /app). ~/.panelalpha/fluxmonitor survives the
+# redeploy that empties ~/project; hooks/prepare.sh creates it and writes both
+# files before `compose up`. Mounted read-write on purpose: the app's Settings
+# page saves config.json in place, and that write has to outlive the deploy.
+services:
+  app:
+    env_file:
+      # JWT_SECRET, generated once. Loaded after the engine's .env, which has no
+      # such key.
+      - ../.panelalpha/fluxmonitor/app.env
+    volumes:
+      - '../.panelalpha/fluxmonitor:/config'

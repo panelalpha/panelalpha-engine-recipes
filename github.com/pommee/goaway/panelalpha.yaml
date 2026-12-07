@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  GoAway is a DNS sinkhole with a web dashboard: one Go binary on :8080 serving
+  an embedded React UI, SQLite in `data/database.db` and its settings in
+  `config/settings.yaml`, both resolved from the working directory (`/app` in
+  the image). The repository's docker-compose.yml runs pommee/goaway:latest and
+  publishes the DNS listener on 53/udp and 53/tcp next to 8080, with
+  NET_BIND_SERVICE and NET_RAW.
+
+  With no user in its database GoAway creates exactly one account, `admin`, on
+  first start, and it ships no way for a visitor to make one: `registerAuthRoutes`
+  (backend/api/auth.go) exposes POST /api/login, GET /api/authentication and
+  PUT /password, and nothing else -- there is no register or setup route, and the
+  dashboard is behind `api.authentication: true` by default. The password is
+  `GOAWAY_PASSWORD` when that variable is set, and otherwise a random value
+  logged once at startup (`setupAuth` and `getOrGeneratePassword` in
+  backend/api/api.go; docs/docs/getting-started.md: "generates a random password
+  on first startup ... shown only once in the logs"). A visitor therefore gets a
+  login form and no credential to fill into it.
+
+  This recipe runs the image of the current release, 0.63.17, with
+  GOAWAY_PASSWORD from the login the engine generates (`credentials:` below,
+  written to ~/.panelalpha/app-credentials.env), so the app itself creates
+  `admin` with it. It only creates the account when it does not exist, so an
+  operator who changes the password in Settings keeps it.
+
+  Two things follow from how the binary boots. The API is started only after the
+  DNS TCP server has bound -- `ServiceRegistry.startAPIServer` waits on a channel
+  the DNS server closes when it starts listening -- so the listener is moved to
+  an unprivileged port (DNS_PORT=5353) and left unpublished: a hosting account
+  is not asked for port 53, and nothing resolves DNS through this container. And
+  the database lives in the container, not on a named volume: every deploy
+  starts from a fresh one, so the account is recreated from the same generated
+  password and the login this recipe reports is always the one that works. The
+  blocklists, statistics and settings an operator changes are consequently
+  ephemeral, which is what a one-hour preview expects.
+
+  Sign in at /login with the username `admin` and the generated password.
+credentials:
+  login_path: /login
+  fields:
+    # The application has no username variable: it always creates `admin`
+    # (backend/api/api.go, setupAuth), and only reads the password from the
+    # environment. The field is declared so the credential the engine reports
+    # names both halves of the login; the value is passed in the container's
+    # environment and ignored by the app.
+    GOAWAY_USERNAME: {kind: username, value: admin}
+    GOAWAY_PASSWORD: {kind: password}

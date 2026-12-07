@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Diskover Community Edition, the file system indexer and storage analytics
+  web UI (PHP diskover-web plus the Python crawler) on Elasticsearch.
+
+  The repository holds the two components in diskover/ and diskover-web/ with
+  no index.php at the root, so a plain deploy served a 403. This recipe runs
+  the published linuxserver/diskover image of the current release (2.3.5,
+  web UI on :80, crawler and crontab inside) with Elasticsearch 7.17 as a
+  sidecar, as linuxserver's compose does; diskover's client library is 7.13,
+  so 7.x is the line it talks to. Elasticsearch runs single-node without
+  security on the account's private network, heap 1 GB. /config (settings
+  SQLite database, crontab), /data (the default crawl root) and the index
+  data are on named volumes. A `ready` gate makes the deploy finish only once
+  Elasticsearch is green/yellow and the web UI answers.
+
+  diskover-web has no sign-up, installer or setup API: a page serves a login
+  form, and the only account that comes to exist is the one
+  src/diskover/UserDatabase.php::setupDatabase() inserts into the users table
+  in /config/diskoverdb.sqlite3 the first time a request opens a database that
+  has none -- username `diskover`, password `darkdata`, both printed in
+  upstream's README. So the engine now generates the login (`credentials:`
+  below, written to ~/.panelalpha/app-credentials.env; GET
+  /projects/{name}/app-credentials and MCP app_credentials_get return it) and a
+  one-shot `seed` service runs the image privately (no published port) against
+  the same /config volume, writing that row with the same
+  password_hash($password, PASSWORD_DEFAULT) src/diskover/User.php uses. It runs
+  before `app` publishes its port, so the table exists before any request can
+  reach setupDatabase() and the published default account is never created. A
+  database deployed before this recipe had it: the row is reset to the
+  generated password only while its hash still verifies `darkdata`, and a
+  password changed afterwards is left alone.
+
+  `ready` is the gate `compose up -d` waits on, and it is the login check
+  itself: it posts the form on /login.php with the generated username and
+  password and passes only on a 302 to index.php -- the app's answer to a
+  correct login. A 200 with the form (refused), or the 302 to
+  password.php?initial the app sends while an account still has the default
+  password, fails the deploy instead of serving a login GO!'s credentials
+  cannot sign in with.
+
+  There is no index until a crawl is run (crontab in /config, or diskover.py
+  inside the container); the dashboard says so and that is the app's own first
+  screen. Users cannot be added from the web UI; a second login is another row
+  in the users table.
+
+credentials:
+  login_path: /login.php
+  fields:
+    DISKOVER_ADMIN_USERNAME: {kind: username, value: diskover}
+    DISKOVER_ADMIN_PASSWORD: {kind: password}

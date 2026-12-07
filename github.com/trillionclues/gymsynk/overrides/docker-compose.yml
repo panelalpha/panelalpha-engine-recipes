@@ -1,0 +1,127 @@
+# Compose-replace: the repository has no production stack. Its README's
+# setup-cli.sh is not in the checkout, docker-compose.dev.yml is only
+# Postgres and Redis for `./gradlew bootRun` plus `pnpm dev:web`, and
+# next.config.ts falls back to a hard-coded https://funny-baron.outray.app —
+# so the engine's own Next.js path deploys the front end alone, whose every
+# /api/v1 call is proxied to a host that is gone. The staff login page renders
+# and nothing behind it exists.
+#
+# This runs the whole application instead:
+#   - postgres:16 and redis:7 on this project's own network, nothing published
+#   - api, the Kotlin/Spring Boot service (apps/api) on :8080, built by
+#     api.Dockerfile, which is also where /api/v1 lives
+#   - web, the Next.js front end (apps/web) on :3000, built by web.Dockerfile
+#     with its /api/v1 rewrite pointed at the api service
+#   - seed, a one-shot Node script that creates the admin through the app's own
+#     first-run POST /api/v1/setup, the call the /setup wizard makes, with the
+#     login the engine generated; web starts only after it exits 0, so /setup
+#     is never open to a visitor
+#   - ready, a no-op gate so `compose up -d` returns only once web answers
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    # POSTGRES_PASSWORD, generated once by hooks/prepare.sh.
+    env_file:
+      - ../.panelalpha/gymsynk/secrets.env
+    environment:
+      POSTGRES_DB: gymsynk
+      POSTGRES_USER: gymsynk
+      PGDATA: /var/lib/postgresql/data
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gymsynk -d gymsynk"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    mem_limit: 512m
+
+  redis:
+    # Refresh tokens and the 120-second QR check-in tokens. Losing it on a
+    # redeploy costs every staff session, not data, so it has no volume.
+    image: redis:7-alpine
+    restart: unless-stopped
+    mem_limit: 128m
+
+  api:
+    build:
+      context: .
+      dockerfile: api.Dockerfile
+    image: gymsynk-api:local
+    restart: unless-stopped
+    # POSTGRES_PASSWORD and APP_JWT_SECRET; application-panelalpha.yml reads
+    # both as Spring placeholders, so neither is in the image or in this file.
+    env_file:
+      - ../.panelalpha/gymsynk/secrets.env
+    environment:
+      SPRING_PROFILES_ACTIVE: panelalpha
+      PA_PUBLIC_URL: ${PA_PUBLIC_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    mem_limit: 1g
+
+  seed:
+    image: node:22-bookworm-slim
+    restart: "no"
+    entrypoint: ["node", "/app/panelalpha-seed.cjs"]
+    # GYMSYNK_ADMIN_EMAIL / GYMSYNK_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      GYMSYNK_API: http://api:8080/api/v1
+    volumes:
+      - ./panelalpha-seed.cjs:/app/panelalpha-seed.cjs:ro
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+    mem_limit: 256m
+
+  web:
+    image: gymsynk-web:local
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: web.Dockerfile
+      args:
+        # Next bakes the rewrite into .next during `next build`.
+        INTERNAL_API_URL: http://api:8080/api/v1
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      INTERNAL_API_URL: http://api:8080/api/v1
+    ports:
+      - "3000:3000"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      # The staff login page, answered by the Next server that proxies the API.
+      # node has fetch; the image carries no curl.
+      test:
+        - CMD-SHELL
+        - >-
+          node -e "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once web answers.
+  ready:
+    image: alpine:3
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 64m
+
+volumes:
+  pgdata: {}

@@ -1,0 +1,129 @@
+# Compose-replace: the repository's docker-compose.yml is a full local stack
+# whose database is ./data/mysql inside the checkout (emptied on every
+# deploy), whose users portal owns host port 80 while the operators UI is
+# pinned to 127.0.0.1:8000, and whose schema seeds the documented
+# administrator/radius operator. This file runs the same images built from the
+# repository with the data on named volumes, the operators UI as the published
+# port, and `seed` replacing that password before the UI can answer.
+services:
+  db:
+    image: docker.io/library/mariadb:11.8
+    restart: unless-stopped
+    # MYSQL_PASSWORD / MYSQL_ROOT_PASSWORD, generated once by hooks/prepare.sh.
+    env_file:
+      - ../.panelalpha/daloradius/secrets.env
+    environment:
+      MYSQL_DATABASE: radius
+      MYSQL_USER: radius
+    volumes:
+      - daloradius-db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
+    mem_limit: 512m
+
+  # One shot, no published port: the app's own entrypoint in migrate-only mode
+  # (wait for MariaDB, import the bundled schema, baseline the migration
+  # ledger) and then the generated operator password. Exits with its status.
+  seed:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: daloradius:local
+    restart: "no"
+    command: ["/bin/bash", "-c", "/var/www/daloradius/init.sh --migrate-only && php /panelalpha-seed.php"]
+    # OPERATOR_USERNAME / OPERATOR_PASSWORD are the engine's, in the second file.
+    env_file:
+      - ../.panelalpha/daloradius/secrets.env
+      - ../.panelalpha/app-credentials.env
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: radius
+      MYSQL_USER: radius
+      TZ: UTC
+    volumes:
+      # The init and database locks, shared with the web service so it does
+      # not import the schema a second time.
+      - daloradius-data:/data
+      - ./panelalpha-seed.php:/panelalpha-seed.php:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 768m
+
+  # Apache + PHP; app/operators on :8000 (the published port) and app/users on
+  # :80, which stays inside the compose network.
+  web:
+    image: daloradius:local
+    pull_policy: never
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/daloradius/secrets.env
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: radius
+      MYSQL_USER: radius
+      DEFAULT_FREERADIUS_SERVER: radius
+      TZ: UTC
+    volumes:
+      - daloradius-data:/data
+      - radius-logs:/var/log/freeradius
+    ports:
+      - "8000:8000"
+    healthcheck:
+      # The login page itself: it is only served once the config file was
+      # written and Apache answered, which is after init.sh waited for
+      # MariaDB. php is in the image and curl is not.
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/login.php') === false ? 1 : 0);"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+      start_period: 60s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 768m
+
+  # FreeRADIUS 3.2.11 on the compose network only (no published UDP ports);
+  # the web service reaches it as radius:1812 for its maintenance test user.
+  radius:
+    build:
+      context: .
+      dockerfile: Dockerfile-freeradius
+    image: daloradius-freeradius:local
+    pull_policy: never
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/daloradius/secrets.env
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: radius
+      MYSQL_USER: radius
+      TZ: UTC
+    volumes:
+      - daloradius-freeradius-data:/data
+      - radius-logs:/var/log/freeradius
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once the operators login answers.
+  ready:
+    image: daloradius:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  daloradius-db: {}
+  daloradius-data: {}
+  daloradius-freeradius-data: {}
+  radius-logs: {}

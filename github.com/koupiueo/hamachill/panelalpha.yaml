@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  hamachill is a small self-hosted chat app for a group of friends: text
+  channels, threads, DMs, voice chat with screen sharing (a built-in PeerJS
+  server), polls, uploads and custom emoji. One Node.js server on :3000 with a
+  SQLite database, and no external service at all. The repository's
+  docker-compose.yml builds its Dockerfile and keeps everything (db.db,
+  uploads, soundboards, stamps) on the named volume hamachill-data at /data,
+  which this recipe keeps.
+
+  There is no public sign-up: upstream's server/README_ACCOUNT_MANAGEMENT.md
+  says "Accounts can only be created here; there is no public sign-up", and
+  server/manage.js is that tool. A fresh deploy therefore showed a login form
+  nobody could pass. This recipe runs a one-shot `seed` service of the same
+  built image privately (no published port) against the same volume and
+  creates the first account there with manage.js and the login the engine
+  generates (`credentials:` below: ID admin and a password, written to
+  ~/.panelalpha/app-credentials.env); the app service publishes its port only
+  after that, so the first visitor never meets a form with no account behind
+  it. ADMIN_IDS is empty, so the first account created is the admin, and it
+  stays the admin. On a volume that already holds the account the seed only
+  says so: a password changed in the app later is never overwritten.
+
+  The image refuses to start without a JWT_SECRET of 32+ characters and ships
+  none, so hooks/prepare.sh generates one per account into
+  ~/.panelalpha/hamachill/app.env (not ~/project, which every deploy empties)
+  and the app service loads it: sessions survive a redeploy and a rebuild.
+  PUBLIC_ORIGIN is the account's public URL, for Socket.IO and the CORS check.
+  The login is returned by GET /projects/{name}/app-credentials and signs in
+  at / (the SPA's login form is the root page while there is no token), which
+  then leads to /c/rules. Voice chat over the internet needs STUN/TURN in
+  ICE_SERVERS (a project env var); empty means the same LAN only.
+credentials:
+  login_path: /
+  fields:
+    HAMACHILL_ADMIN_USERNAME: {kind: username, value: admin}
+    HAMACHILL_ADMIN_PASSWORD: {kind: password}

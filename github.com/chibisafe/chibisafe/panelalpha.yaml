@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Chibisafe, a file uploader with shareable links. Upstream v7 (release v7,
+  #787) is one container: a Nitro/Next.js frontend on :24424 in front of a
+  Fastify/Prisma API, started by s6, with the SQLite database in /app/database
+  and the uploads in /app/uploads. This recipe runs upstream's published image
+  for the default branch (chibisafe/chibisafe:dev) and does not build the
+  checkout: docker/Dockerfile installs a pnpm monorepo plus the Next build, and
+  the recipe this replaces was written after that build ran out of memory in
+  the account. See overrides/docker-compose.yml for the stack and the story.
+
+  The repository has no root compose file, so a plain deploy would build
+  docker/Dockerfile; that is why the compose file below is a replacement.
+
+  Two variables have no default. PUBLIC_ORIGIN must be the account's https
+  origin (validate-env.mjs) and is written as http://localhost for
+  ComposePlaceholders to rewrite. JWT_SECRET must be at least 32 bytes and is
+  filled from the account secret by the same mechanism, stable across
+  redeploys. The admin login is created on the first start only, so it comes
+  from `credentials:`: the engine generates and keeps it, and the container
+  reads it from ~/.panelalpha/app-credentials.env.
+
+  Upgrade note: v6 accounts keep their v6 database and uploads volumes. v7
+  ships a one-off migration (`docker/compose.yml`, profile `migration`, from
+  the v6 export), which this recipe does not run -- a v7 deploy of a v6 account
+  starts on an empty database.
+credentials:
+  login_path: /auth/login
+  fields:
+    INSTANCE_ADMIN_USERNAME: {kind: username, value: admin}
+    INSTANCE_ADMIN_PASSWORD: {kind: password}

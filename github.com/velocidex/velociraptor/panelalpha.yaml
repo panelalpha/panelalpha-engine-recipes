@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Velociraptor, a digital forensics and incident response server (VQL hunts,
+  notebooks, offline collectors) with a web GUI. REPLACE compose: the
+  published ghcr.io/velocidex/velociraptor-server image of the current
+  release, 0.77.3, runs instead of a build of the checkout. The repository is
+  the Go module; detection read it as `go`, and that compile fails with
+  `undefined: FileConfigDefaultYaml` and `undefined:
+  FileCryptoCaCertificatesCrt`: the config, crypto, artifact and GUI assets are
+  Go files (ab0x.go) that upstream's mage build generates with fileb0x, after
+  an npm build of the React GUI, and never commits. The repository's own
+  Docker/compose.yaml runs the same image, but publishes the client frontend
+  (8000) before the GUI and keeps state in bind mounts under ~/project.
+
+  The image's entrypoint generates /etc/velociraptor/server.config.yaml on
+  first start (self-signed certificates, keys) and adds the user `admin` with
+  VELOCIRAPTOR_INITIAL_ADMIN_PASSWORD, which the engine generates
+  (`credentials:` below) into ~/.panelalpha/app-credentials.env. The config
+  and the datastore are named volumes, so a redeploy keeps the keys, the users
+  and every collection. files/panelalpha/velociraptor/init.vql replaces the
+  image's /bin/init.vql only to make the GUI's public_url the site's address
+  (upstream's is https://<host>:8889/), and VELOCIRAPTOR_NO_INITIALIZE skips
+  the first-start build of client packages, which would point at a client
+  frontend on :8000 that the project does not publish.
+
+  The GUI serves only TLS on 8889, with the self-signed certificate of its
+  config: the engine's proxy reaches it over https without checking it
+  (port_scheme below). It signs in with HTTP basic auth.
+port_scheme: https
+credentials:
+  login_path: /app/index.html
+  fields:
+    VELOCIRAPTOR_ADMIN_USER: {kind: username, value: admin}
+    VELOCIRAPTOR_INITIAL_ADMIN_PASSWORD: {kind: password}

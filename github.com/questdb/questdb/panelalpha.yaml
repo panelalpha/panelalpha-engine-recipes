@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  QuestDB is a time-series database: a Java server with a Rust native library
+  (libquestdbr) that serves its web console and REST API on :9000, PostgreSQL
+  wire on :8812 and InfluxDB line protocol on :9009.
+
+  The java strategy runs `mvn package` at the repository root, which cannot
+  build it. Between releases core/pom.xml pins the test-scoped
+  `questdb-client` to a -SNAPSHOT that no repository serves; the project builds
+  it from the `java-questdb-client` submodule with `-P local-client`, which its
+  own CONTRIBUTING.md asks for and its CI and Dockerfile add themselves. Without
+  it Maven stops at `Could not find artifact
+  org.questdb:questdb-client:jar:<n>-SNAPSHOT`. Past that, the build also needs
+  JDK 25, a pinned Rust nightly for libquestdbr, and the root pom has no jar a
+  `java -jar target/*.jar` could start.
+
+  So the recipe builds upstream's own `core/Dockerfile` from the repository
+  root: Debian builder with Maven, Rust (the toolchain file's nightly) and
+  GraalVM 25, the `build-web-console,build-binaries` profiles plus
+  `local-client` when the client version is a -SNAPSHOT, and its last stage
+  (`questdb`) runs the bundled runtime through upstream's docker-entrypoint.sh.
+extends: dockerfile
+extra:
+  # A source recipe is applied without probe data; state what the probe would
+  # find: the deployable Dockerfile (core/Dockerfile, built from the repository
+  # root, which is what its COPY lines expect) and the web console port it
+  # EXPOSEs.
+  dockerfile: core/Dockerfile
+  port_hint: 9000
+credentials:
+  login_path: /
+  fields:
+    # QuestDB's open-source HTTP server has no login unless http.user and
+    # http.password are set; with them the web console and the REST API ask
+    # for basic auth. QDB_<KEY> is QuestDB's own environment override.
+    QDB_HTTP_USER: {kind: username, value: admin}
+    QDB_HTTP_PASSWORD: {kind: password}

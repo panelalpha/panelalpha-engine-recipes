@@ -1,0 +1,94 @@
+# Layered over the laravel strategy's compose: service `app` and what it keeps
+# of the repo's Laravel Sail workstation stack. That is always minio, thumbor
+# and thumbor-nginx, which `app` is made to depend on. An engine that reads
+# Sail's `laravel.test` as a test service also drops mariadb, redis and
+# meilisearch as its test suite and adds its own MariaDB (`db`). One that
+# reads it as the app keeps them, and Sail's mariadb is the database. Either
+# way the cache is the file store (Kanka's only other Redis user is the
+# hosted site's subscription lock) and meilisearch is defined here.
+services:
+  # minio/minio is gone from Docker Hub (the repository's
+  # RELEASE.2024-07-15T19-02-30Z tag with it), and thumbor only resizes what is
+  # in MinIO. Kanka stores on the local disk instead (FILESYSTEM_DRIVER=public,
+  # files/panelalpha/filesystems.php) and, with no THUMBOR_KEY, links the
+  # images themselves. A profile nobody activates keeps all three out of `up`.
+  minio:
+    profiles: ["panelalpha-off"]
+  thumbor:
+    profiles: ["panelalpha-off"]
+  thumbor-nginx:
+    profiles: ["panelalpha-off"]
+
+  # Full-text search (the search page, mentions, the API's fulltext-search).
+  # MEILI_MASTER_KEY is generated once by hooks/prepare.sh into
+  # ~/.panelalpha/kanka; the path is relative to ~/project. environment and
+  # volumes replace Sail's where its meilisearch is kept: its
+  # MEILI_MASTER_KEY (${MEILISEARCH_KEY}, `password` in .env.example) would
+  # beat env_file, and production Meilisearch refuses a key under 16 bytes.
+  meilisearch:
+    image: getmeili/meilisearch:v1.58
+    restart: unless-stopped
+    env_file:
+      - ../.panelalpha/kanka/meilisearch.env
+    environment: !override
+      MEILI_ENV: production
+      MEILI_NO_ANALYTICS: "true"
+    volumes: !override
+      - kanka-meilisearch:/meili_data
+    mem_limit: 256m
+
+  # One-shot: the new volume is root-owned and the app runs as the account's
+  # uid; hand it over and create the public disk's directory.
+  storage-init:
+    image: alpine:3.22
+    restart: "no"
+    volumes:
+      - ./artisan:/owner-ref:ro
+      - kanka-storage:/data
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /data/public /data/.passport
+        chown -R "$$(stat -c %u:%g /owner-ref)" /data
+    mem_limit: 32m
+
+  app:
+    env_file:
+      - .env
+      # MEILISEARCH_KEY, from hooks/prepare.sh.
+      - ../.panelalpha/kanka/app.env
+    environment:
+      MEILISEARCH_HOST: http://meilisearch:7700
+    # Not on minio, thumbor and thumbor-nginx, which never start.
+    depends_on: !override
+      meilisearch:
+        condition: service_started
+      storage-init:
+        condition: service_completed_successfully
+    volumes:
+      # Uploaded images, entity files, exports and the Passport keys survive a
+      # redeploy (storage/ is part of the re-cloned checkout).
+      - kanka-storage:/app/storage/app
+    # A first install runs 340 migrations and the seeders before Apache binds,
+    # two to four minutes; the deploy's own probe gives up after about 105 s.
+    # /up is Kanka's health route.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--max-time", "20", "http://127.0.0.1:8000/up"]
+      interval: 10s
+      timeout: 25s
+      retries: 30
+      start_period: 900s
+
+  # No-op gate: `compose up -d` returns once the app answers /up.
+  ready:
+    image: alpine:3.22
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    restart: "no"
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  kanka-meilisearch: {}
+  kanka-storage: {}

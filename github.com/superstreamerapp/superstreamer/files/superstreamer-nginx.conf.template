@@ -1,0 +1,30 @@
+server {
+  # The dashboard image's nginx. The account's :80 forwards here.
+  listen 3000;
+
+  # The SPA. window.__ENV__ in index.html is filled by the image's own SSI,
+  # from the two variables the entrypoint exports (PUBLIC_API_ENDPOINT is the
+  # project's public URL plus /api-proxy, below).
+  location / {
+    root /var/www;
+    try_files $uri $uri/ /index.html;
+    ssi on;
+    set $SSI_API_ENDPOINT "${PUBLIC_API_ENDPOINT}";
+    set $SSI_STITCHER_ENDPOINT "${PUBLIC_STITCHER_ENDPOINT}";
+  }
+
+  # The API on this origin, so the SPA needs no CORS and the account publishes
+  # one port. The client appends /token, /user, /assets, /jobs, /storage and
+  # /openapi to PUBLIC_API_ENDPOINT; the dashboard's own routes are /assets,
+  # /jobs and /storage, which is why the API sits behind a prefix. Note the
+  # trailing slash on proxy_pass: it strips /api-proxy/ before passing on.
+  location /api-proxy/ {
+    proxy_pass http://superstreamer-api:3000/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 120s;
+  }
+}

@@ -1,0 +1,61 @@
+# Compose-replace: the repository's docker-compose.yml builds the root
+# Dockerfile and bind-mounts ./src/fractal_server/{uploads,downloads,tenants,
+# global_model} out of the checkout, plus `env_file: .env`, which the
+# repository does not ship (only .env.example, whose ADMIN_PASSWORD is the
+# published orchestrate). This builds the same Dockerfile and keeps everything
+# the app writes on named volumes, which outlive the re-clone that starts every
+# deploy:
+#   - fractal_data (/app/data): the shared model download and, per tenant, the
+#     generated bins, the uploads and the global checkpoint
+#   - fractal_secrets (/app/secrets): tenants.json, the per-login token store,
+#     and the Firebase service account a self-hoster may drop there
+services:
+  fractalcore:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: fractalcore:local
+    # Built here on every deploy; nothing is pulled from a registry.
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 15s
+    environment:
+      # Read by the app; the Dockerfile's gunicorn CMD binds these values.
+      HOST: 0.0.0.0
+      PORT: "5000"
+      PYTHONUNBUFFERED: "1"
+    env_file:
+      # ADMIN_USERNAME / ADMIN_PASSWORD, generated and kept by the engine.
+      - ../.panelalpha/app-credentials.env
+      # SECRET_KEY, generated once per account by hooks/prepare.sh.
+      - ../.panelalpha/fractalcore/env
+    volumes:
+      - fractal_data:/app/data
+      - fractal_secrets:/app/secrets
+    ports:
+      - "5000:5000"
+    healthcheck:
+      # Answered without authentication and before the tenant ledger is read.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:5000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    # Loading TensorFlow for the demo dataset and holding a tenant's bins in
+    # memory is the top of the app's use; the login itself needs a fraction.
+    mem_limit: 2g
+
+  # No-op gate: `compose up -d` returns only once FractalCore answers.
+  ready:
+    image: fractalcore:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      fractalcore:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  fractal_data: {}
+  fractal_secrets: {}

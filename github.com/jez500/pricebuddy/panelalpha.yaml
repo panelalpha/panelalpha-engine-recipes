@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  PriceBuddy is a self-hosted price tracker: it scrapes a product URL, keeps a
+  price history and alerts you when a price drops. Laravel 12 + Filament on
+  Apache, MySQL 8, and a separate SeleniumBase scraper service the app calls
+  over HTTP to fetch pages.
+
+  NOBODY CAN SIGN UP. The Filament panel at /admin has no registration: the
+  login page (/admin/login) offers only e-mail and password, and upstream's own
+  docs create every account either from the Users page as an existing user or
+  with `php artisan make:filament-user`. There is no first-run wizard, so a
+  fresh deploy is a login page and nothing else to get past it.
+
+  The first account comes from the environment. `php artisan buddy:init-db`
+  (run by the image's /start-app.sh on every start) creates the initial Admin
+  from APP_USER_EMAIL / APP_USER_PASSWORD only while the database is new, so
+  this recipe passes the login the engine generates (`credentials:` below)
+  through `../.panelalpha/app-credentials.env` and the very first boot creates
+  the admin with it. On a later deploy the migrations table already exists, the
+  user is left alone and a password changed in the app survives. Upstream ships
+  admin@example.com / admin as the seeded default; the generated password
+  replaces it, so the well-known one is never live.
+
+  == Why compose-replace ==
+
+  The repository's docker-compose.yml is a usable deployment, and this recipe
+  keeps its shape: the published jez500/pricebuddy image of the current release
+  (v1.1.2; the image carries the compiled assets, so nothing is built here), a
+  mysql:8.2 with upstream's `--skip-log-bin` (MySQL 8 keeps 30 days of binary
+  logs PriceBuddy never uses), and the published scraper image. It differs in
+  three ways:
+    1. the `./.env:/app/.env` bind is dropped. That file exists only to hold
+       APP_KEY, which this recipe keeps in ~/.panelalpha/pricebuddy/secrets.env
+       (a new key would invalidate sessions and any value encrypted with it),
+       so it is passed as an environment variable instead; a bind mount of a
+       file the project does not contain would have been created as a
+       *directory* and every page would 500.
+    2. the database password and root password are generated once and kept
+       (upstream's pric3buddy/root are public), and the DB/user healthcheck is
+       a real query rather than `mysqladmin ping`, which answers even when
+       access is denied.
+    3. the scraper publishes no port: only the app's 8080:80 is published, so
+       that is the port the engine routes the domain to.
+
+  APP_URL is left at http://localhost on purpose; the platform rewrites it to
+  the project's public https origin before the stack starts, so Filament's
+  asset and redirect URLs point at the address a visitor typed. APP_KEY,
+  MySQL data and /app/storage (uploads, sessions, logs) live on named volumes
+  and in ~/.panelalpha, so a redeploy keeps the admin, the products and their
+  price history.
+credentials:
+  login_path: /admin/login
+  fields:
+    APP_USER_EMAIL: {kind: email, value: admin@pricebuddy.local}
+    APP_USER_PASSWORD: {kind: password}

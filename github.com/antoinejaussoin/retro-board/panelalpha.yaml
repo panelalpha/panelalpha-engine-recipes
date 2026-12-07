@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Retrospected is a real-time agile retrospective board: a React SPA (frontend,
+  nginx on :80, published on 1800) in front of a Rust API (backend, :3201), with
+  Postgres 16 and Redis beside it and a pgAdmin the repository's compose file
+  adds. The engine runs that compose file as it ships: the account's own
+  network, the database and pgAdmin's settings on named volumes, the frontend
+  the port the domain is routed to.
+
+  == Why the compose override ==
+
+  The engine attaches ~/project/.env -- written from the repository's
+  .env.example -- to the service it routes the domain to, which here is the
+  frontend. That file names BACKEND_PORT=8081, the port the Node backend used
+  before it was rewritten in Rust, and the frontend image's entrypoint turns
+  BACKEND_PORT into the port its nginx proxies /api and /socket.io to. A bare
+  deploy therefore serves the SPA and its login form, and answers every API call
+  behind it with 502 Bad Gateway: nothing that needs the backend works, so no
+  visitor can register, sign in or open a board. The override pins the
+  frontend's BACKEND_PORT to 3201, where the backend image actually listens, and
+  hands the backend the engine's generated SESSION_SECRET instead of the
+  `im-a-secret` the compose file publishes.
+
+  == Accounts ==
+
+  No login is generated: once the API is reachable, a visitor registers an
+  account in the browser (POST /api/register; DISABLE_PASSWORD_REGISTRATION is
+  false as shipped) or opens a board anonymously (DISABLE_ANONYMOUS_LOGIN is
+  false), so the app gives every visitor their own way in.

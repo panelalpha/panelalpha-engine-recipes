@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Oblecto is a self-hosted media server for movies and TV shows you already
+  own: a Node 24 process on :8080 serving its own Vue web app under /web/ (a
+  Jellyfin-compatible API listens on :8096 inside the container), with SQLite,
+  the generated signing secret, artwork, logs and the federation key pair in
+  /etc/oblecto. It indexes folders you point it at; a fresh deploy has no
+  library, which is what the visitor gets.
+
+  There is no way for a visitor to create an account. The sign-in page at
+  /web/login is the only entry, and accounts come from the CLI
+  (`oblecto adduser USERNAME PASSWORD|- REALNAME EMAIL [GROUP]`, group
+  Administrators) or from an administrator under Settings -> Users; upstream
+  ships no register/sign-up route and no first-run "create the admin" form
+  (src/submodules/REST/routes/auth.ts has only GET /auth/login-options and
+  POST /auth/login). So the engine owns the login: it generates a password for
+  a fixed admin account (`credentials:` below) and writes it to
+  ~/.panelalpha/app-credentials.env, returned by
+  GET /projects/{name}/app-credentials.
+
+  The repository's Dockerfile builds both web frontends from submodules
+  (Oblecto-Web and jellyfin-web) and is too heavy for a deploy, so this recipe
+  runs the image upstream publishes for the current code,
+  ghcr.io/robinp7720/oblecto:master -- the only tag it publishes besides `dev`;
+  upstream tags no releases on ghcr, and the image's
+  org.opencontainers.image.revision names the current master commit. It runs as
+  the image's own `node` user with Oblecto's data on the oblecto-data volume
+  (/etc/oblecto), which the image already owns.
+
+  A one-shot `seed` service runs the same image with no published port, before
+  the app starts: `oblecto init` writes the config, secret, artwork directories
+  and federation keys on first deploy (and leaves an existing config alone), then
+  `oblecto adduser` creates the admin, reading the password from stdin rather
+  than a command line. `adduser` answers "A user called admin already exists" and
+  exits 0 when it has run, so a redeploy neither duplicates the account nor
+  overwrites a password changed later. The app service depends on the seed
+  completing, so /web/login never answers before an account exists, and `ready`
+  holds `docker compose up` until the app's own health check passes.
+
+  The app reads nothing from the credentials file at runtime: it is the seed's
+  input only (`env_file` on the seed, not on the app). The account is Oblecto's
+  own: change the password while signed in under Settings, or with
+  `oblecto changepassword admin` in the app container, and a redeploy leaves it
+  alone; a newly generated password only reaches a fresh account, because
+  `adduser` will not overwrite an existing username.
+credentials:
+  login_path: /web/login
+  fields:
+    OBLECTO_ADMIN_USERNAME: {kind: username, value: admin}
+    OBLECTO_ADMIN_PASSWORD: {kind: password}
+    OBLECTO_ADMIN_EMAIL: {kind: email, value: admin@oblecto.local}

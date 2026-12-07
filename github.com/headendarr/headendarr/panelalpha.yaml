@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Headendarr is a wrapper around TVHeadend that turns IPTV playlists into a
+  TVHeadend channel lineup: a Quart/Python API and a Quasar SPA on :9985,
+  PostgreSQL and TVHeadend bundled in the same image (the project's "AIO"
+  layout), so one container is the whole application. Recording storage lives
+  in /recordings, /timeshift and /library.
+
+  == The login, and why this recipe supplies one ==
+
+  Nothing in the UI creates a user: there is no sign-up page, no first-run
+  "make me the admin" form, and every route redirects to /login. Headendarr
+  ships exactly one account, `admin`, and creates it lazily the first time
+  somebody POSTs the login form (backend/users.py::ensure_default_admin),
+  hashing whatever password its own settings file holds at
+  /config/.tvh_iptv_config/settings.yml, key `settings.admin_password`. The
+  documented value of that key when the file is not there is `admin` - a
+  password printed in the project's own docs - so a visitor either cannot get
+  in or gets in with the same known password as every other preview.
+
+  This recipe keeps the app's mechanism and replaces the value. `credentials:`
+  below generates a password per project (username `admin`, which the app
+  hard-codes and ignores any other value for) and the engine writes it to
+  ~/.panelalpha/app-credentials.env; GET /projects/{name}/app-credentials
+  returns it. A one-shot `seed` service runs before the app, with no published
+  port, and writes that password into settings.yml through the app's own
+  configuration file - no database writes, no registration opened, no auth
+  disabled. An existing settings.yml whose admin_password is anything other
+  than the shipped default is left exactly as it is, so a redeploy never
+  overwrites a value an operator set.
+
+  == Why compose instead of the repository's Dockerfile ==
+
+  `docker/Dockerfile` is the image build, not a deployment recipe: it compiles
+  the Quasar frontend, builds a venv, and bakes TVHeadend's dependencies, a
+  multi-stage build that takes far longer than a preview should spend and
+  produces the same thing as the published image. This recipe runs the
+  published image of the current release, 2.0.1, with upstream's own AIO
+  volume layout. `docker/` carries no compose file at the repository root and
+  there is no root `compose.yaml`, so detection had only the Dockerfile to
+  find.
+
+  == What is left for the operator ==
+
+  The container's first boot initialises PostgreSQL, runs the migrations and
+  starts TVHeadend; that takes a minute or two, so `headendarr` is
+  health-checked on /tic-api/auth/options and a no-op `ready` gate holds
+  `compose up -d` until it answers. Sources, EPGs and channels are then
+  configured under Sources/EPGs/Channels - there is nothing to seed there,
+  and an IPTV provider is an external service this recipe cannot supply.
+  No /dev/dri or /dev/dvb is passed through, so transcoding is software-only;
+  recordings, timeshift and the library sit on named volumes of their own, so
+  they survive a redeploy but are not exported anywhere. `credentials:`
+  login_path is /tic-web/login: the SPA is served under /tic-web/ (its
+  index.html carries `<base href=/tic-web/>`), so /login alone is a 404.
+credentials:
+  login_path: /tic-web/login
+  fields:
+    HEADENDARR_ADMIN_USERNAME: {kind: username, value: admin}
+    HEADENDARR_ADMIN_PASSWORD: {kind: password}

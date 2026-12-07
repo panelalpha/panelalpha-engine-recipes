@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../../../../checks/_schema.json
+#
+# The portal is up and its API is not.
+#
+# The failure this recipe exists to fix: the repository deploys on the engine's
+# own Next.js path as apps/web alone, with next.config.ts's rewrite pointing at
+# a hard-coded https://funny-baron.outray.app that no longer exists. Every
+# baseline check passes on that deploy -- the port answers, the domain is
+# routed, /login is a real page with the app's own title -- because the portal
+# is a client-rendered shell that asks nothing until someone types a password.
+# The app is unusable and nothing said so.
+#
+# /api/v1/setup/status is the same question the /setup page asks before it
+# renders: it is answered by the Spring Boot service through the portal's own
+# rewrite, so a 200 with `setupComplete: true` means the portal reaches the
+# API, the API reached Postgres, and the first-run wizard is closed. A missing
+# API answers 502 here, and an API without its database answers 500.
+id: api-wired
+severity: error
+serving: partial
+expect:
+  path: /api/v1/setup/status
+  status: [200]
+  json:
+    setupComplete: true
+message: 'The GymSynk portal is running, but its API behind /api/v1 is not answering: the login cannot succeed.'
+fix: 'Read the api service output with container_service_logs. It needs the db service to be healthy and ~/.panelalpha/gymsynk/secrets.env to hold POSTGRES_PASSWORD and APP_JWT_SECRET; a deploy that lost that file starts the API against a database it cannot open.'

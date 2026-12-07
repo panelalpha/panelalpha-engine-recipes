@@ -1,0 +1,72 @@
+name: "Request a recipe"
+description: "Suggest an open-source app that does not deploy well without a recipe."
+title: "[Recipe]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for suggesting an app.
+
+        > Most apps deploy without a recipe. Deploy the app first and tell us what goes wrong.
+        > Not sure yet, or want to talk it through first? Bring it to
+        > [Discord](https://discord.gg/9twHWR7xGX) or the
+        > [community forum](https://community.panelalpha.com/) before you open an issue.
+
+        > Want to write the recipe yourself? Read [Writing a recipe](../blob/master/CONTRIBUTING.md).
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched the existing issues and this app has not been requested yet.
+          required: true
+        - label: There is no recipe for this app in this repository yet.
+          required: true
+
+  - type: input
+    id: repository
+    attributes:
+      label: App repository
+      description: The Git address of the app.
+      placeholder: "e.g. https://github.com/org/app"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What goes wrong without a recipe?
+      description: What happens when you deploy the app on PanelAlpha Engine today.
+      placeholder: "The deploy fails at ... / The app starts, but ... ."
+    validations:
+      required: true
+
+  - type: textarea
+    id: needs
+    attributes:
+      label: What does the app need?
+      description: For example a database set up first, a secret, an admin login or a setting. Link the app's own install guide if it has one.
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Deploy log or other output
+      description: |
+        Paste the deploy log or error messages.
+        This is shown as code, so you do not need backticks.
+        Remove tokens, passwords and anything else secret.
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else?
+      description: Links or other context.
+    validations:
+      required: false

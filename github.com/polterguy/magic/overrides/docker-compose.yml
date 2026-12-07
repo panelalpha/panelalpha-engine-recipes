@@ -1,0 +1,75 @@
+# Compose-replace: the repository's docker-compose.yml runs the backend
+# (servergardens/magic-backend on 4444) and the nginx dashboard
+# (servergardens/magic-frontend on 5555) as two services. The dashboard image
+# carries no backend address — it asks the visitor to type one — and the
+# engine's domain reaches a single port, so that pair cannot be served as one
+# site. This runs the all-in-one image (built from the repository's own
+# .do/Dockerfile.backend, published as servergardens/magic-aio) whose backend
+# serves the compiled dashboard at its own root:
+#   - the four named volumes upstream keeps: etc (dashboard, refreshed from the
+#     image on every start), data (SQLite), config (appsettings.json with the
+#     rotated JWT secret) and modules
+#   - setup completed by `seed` BEFORE the app publishes its port, so the
+#     hard-coded root/root login the backend accepts until then is never
+#     reachable from outside the account
+services:
+  # Runs the image's own backend as a child of the seed script, calls
+  # POST /magic/system/config/setup with the engine's login, proves that login
+  # signs in, then stops the backend and exits. No published port.
+  seed:
+    image: servergardens/magic-aio:v24.5.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # MAGIC_ADMIN_USERNAME / MAGIC_ADMIN_PASSWORD, generated and kept by the
+    # engine. The setup call also wants an e-mail for root's profile; it is not
+    # part of the login (the form asks for the username and password only), so
+    # it is not a credential a visitor is shown.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      MAGIC_ADMIN_EMAIL: admin@example.com
+    volumes:
+      - magic_etc:/magic/files/etc
+      - magic_data:/magic/files/data
+      - magic_config:/magic/files/config
+      - magic_modules:/magic/files/modules
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 1g
+
+  magic:
+    image: servergardens/magic-aio:v24.5.0
+    restart: unless-stopped
+    stop_grace_period: 30s
+    volumes:
+      - magic_etc:/magic/files/etc
+      - magic_data:/magic/files/data
+      - magic_config:/magic/files/config
+      - magic_modules:/magic/files/modules
+    ports:
+      - "4444:4444"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4444/magic/system/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 2g
+
+  # No-op gate: `compose up -d` returns only once Magic answers.
+  ready:
+    image: servergardens/magic-aio:v24.5.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      magic:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  magic_etc: {}
+  magic_data: {}
+  magic_config: {}
+  magic_modules: {}

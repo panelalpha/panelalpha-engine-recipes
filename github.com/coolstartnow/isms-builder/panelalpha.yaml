@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  ISMS Builder is a self-hosted information security management system: an
+  Express server on :3000 with its client under /ui and everything it owns as
+  JSON files in /app/data. The repository's docker-compose.yml runs the
+  published ghcr.io/coolstartnow/isms-builder image and reads JWT_SECRET from a
+  .env.docker nobody writes (the server refuses to start in production with the
+  shipped placeholder); this recipe builds the repository's own Dockerfile,
+  keeps JWT_SECRET once in ~/.panelalpha/isms-builder/secrets.env, and copies
+  the repository's demo dataset out of data/ into the `isms_data` volume on the
+  first deploy (upstream's own ./data:/app/data), so nothing is written into
+  ~/project, which every deploy empties.
+
+  Accounts exist only by invitation: there is no sign-up, register or first-run
+  form, and POST /admin/users needs an admin session, so a visitor reaching the
+  login page has no way to get in. A fresh instance instead ships the demo
+  accounts the README documents (admin/adminpass and alice, bob, ciso, dsb with
+  their public demo passwords, data/rbac_users.json). The engine now generates
+  that administrator login (`credentials:` below: the e-mail the login form
+  asks for, admin@example.com, and a password, written to
+  ~/.panelalpha/app-credentials.env), and a one-shot `seed` service runs the
+  built image privately (no published port) against the same volume, setting it
+  through the app's own password write (server/rbacStore.setPasswordHash, what
+  scripts/set-password.js calls; its readline prompts cannot be driven from a
+  pipe). The seed also records the answer the first admin login would otherwise
+  ask for - the demo-data language picker - as "Skip - start with empty
+  system", so signing in lands on the dashboard. The app service publishes its
+  port only after the seed exited, and a volume that already holds a password
+  somebody changed is left alone.
+
+  Sign in at /ui/login.html with the e-mail and the password. `GET
+  /projects/{name}/app-credentials` returns them. The remaining demo accounts
+  keep the public passwords the project documents (and warns about); an admin
+  can change or delete them under Administration -> Benutzer.
+credentials:
+  login_path: /ui/login.html
+  fields:
+    ISMS_ADMIN_EMAIL: {kind: email, value: admin@example.com}
+    ISMS_ADMIN_PASSWORD: {kind: password}

@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Ketesa is a browser admin UI for Matrix homeservers (Synapse and Matrix
+  Authentication Service): a React single-page app with no backend of its own.
+  The repository ships only the client, so a deploy of it alone serves a login
+  page that asks for a homeserver address and that homeserver's admin account
+  and has none to offer — the accounts Ketesa manages live on a homeserver
+  somewhere else.
+
+  This recipe serves the built app from nginx (built in the image from
+  package.json, since docker/Dockerfile only copies an already-built dist) and
+  runs a homeserver beside it: matrixdotorg/synapse v1.162.0 with the
+  account's public host as its permanent server name, homeserver.yaml and the
+  signing key generated once into the `synapse` volume by a one-shot
+  `generate` service, SQLite and the media store on the same volume, and no
+  published port. `app` proxies /_matrix and /_synapse to it, so the browser
+  reaches both from one origin, and its entrypoint writes config.json with
+  `restrictBaseUrl` set to the project's URL (plus the well-known file
+  discovery reads), which is what leaves the login form asking only for a
+  username and a password.
+
+  A one-shot `seed` service registers the engine's generated admin
+  (`credentials:` below, written to ~/.panelalpha/app-credentials.env) as
+  @<username>:<host> with register_new_matrix_user and the
+  registration_shared_secret of the generated config; Synapse's own
+  registration stays closed, as upstream ships it. The name is checked through
+  /_matrix/client/v3/register/available first and a taken one is left alone,
+  so a redeploy — or a password the owner changed later — is never reset. The
+  app starts only after the seed succeeded.
+
+  Sign in at /#/login with the username and the password; the admin lands on
+  the Users list, and every Synapse admin endpoint behind it (rooms, media,
+  reports, federation) answers for that account.
+credentials:
+  login_path: /#/login
+  fields:
+    KETESA_ADMIN_USERNAME: {kind: username, value: admin}
+    KETESA_ADMIN_PASSWORD: {kind: password}

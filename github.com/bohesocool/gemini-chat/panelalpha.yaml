@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Gemini Chat is a Google Gemini API chat client: a React SPA behind nginx on
+  :8080, with chat windows and generated images kept in the visitor's own
+  browser (IndexedDB). The repository's docker-compose.yml builds the image
+  from source in three stages (two `npm ci` runs, three `prisma generate`
+  passes) and also carries MySQL, PostgreSQL and a dufs container behind
+  `profiles:` for its own testing; this recipe runs the published image of the
+  current release, 0.2.26, in the image's default static mode.
+
+  The only door in is a single password: `/` renders a password field and
+  nothing else. There is no sign-up page, no register route (the server's
+  /api/v1/auth exists only in database mode and logs in, it never creates an
+  account), no first-run "create the owner" form, and the first visitor does
+  not become an admin. With VITE_AUTH_PASSWORD unset the app falls back to the
+  password published in its README and `.env.example` (`adminiadmin`) and opens
+  a "you are using the default password" modal after login, which is what a
+  bare deploy got. The container's entrypoint reads VITE_AUTH_PASSWORD on every
+  start and writes its SHA-256 into config.js, so the engine generates the
+  password (`credentials:` below, written to
+  ~/.panelalpha/app-credentials.env, the service's env_file), and
+  GET /projects/{name}/app-credentials returns it. Nothing else is needed: no
+  seed service, no database, no volume — a redeploy starts from the same
+  stateless image.
+
+  DB_ENABLED stays false on purpose. In that mode the app has no server API at
+  all: nginx serves the built SPA, the password check is the front-end one
+  above, and every visitor's data stays in their own browser, which is what a
+  one-hour preview wants. The "reset password" modal only appears to a session
+  that already logged in with the default password, so it never opens for the
+  generated one. Sign in at / with the generated password; the Gemini API key
+  is entered under Settings by whoever uses the chat.
+credentials:
+  login_path: /
+  fields:
+    VITE_AUTH_PASSWORD: {kind: password}

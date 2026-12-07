@@ -1,0 +1,94 @@
+# Compose-replace of the repo's docker-compose.yml: same services and settings,
+# with a fixed web port, the MCP sidecar unpublished, data on a named volume,
+# and two one-shot seeds that create the administrator from the login the
+# engine generated (credentials: in panelalpha.yaml) and close its first-run
+# startup guide.
+services:
+  # Runs the image's PHP CLI against the same data volume, before the web
+  # server starts, and exits with the script's status: no published port, so
+  # no visitor can reach an instance that still has the shipped
+  # `admin_change_me`/`admin` login. The web server starts only after it
+  # succeeded.
+  seed:
+    image: ghcr.io/timothepoznanski/poznote:6.100.0
+    restart: "no"
+    command: ["php", "/panelalpha-seed.php"]
+    # POZNOTE_ADMIN_USERNAME / POZNOTE_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      SQLITE_DATABASE: /var/www/html/data/database/poznote.db
+    volumes:
+      - poznote-data:/var/www/html/data
+      - ./panelalpha-seed.php:/panelalpha-seed.php:ro
+    mem_limit: 256m
+
+  webserver:
+    image: ghcr.io/timothepoznanski/poznote:6.100.0
+    restart: always
+    env_file: .env
+    environment:
+      SQLITE_DATABASE: /var/www/html/data/database/poznote.db
+      POZNOTE_PHP_FPM_MAX_CHILDREN: ${POZNOTE_PHP_FPM_MAX_CHILDREN:-}
+      POZNOTE_PHP_MEMORY_LIMIT: ${POZNOTE_PHP_MEMORY_LIMIT:-}
+    ports:
+      # Upstream's default HTTP_WEB_PORT; the only published port.
+      - "8040:80"
+    volumes:
+      - poznote-data:/var/www/html/data
+    healthcheck:
+      # Upstream's check: the port is read from the nginx config.
+      test: ["CMD-SHELL", "port=$$(grep -o 'listen [0-9][0-9]*;' /etc/nginx/http.d/default.conf | head -n 1 | tr -dc 0-9); wget --quiet --tries=1 --timeout=5 -O /dev/null http://127.0.0.1:$${port:-80}/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  # Signs in with the generated login over the app's own API and marks the
+  # first-run startup guide done, so a visitor lands on the notes instead of
+  # /welcome.php. Idempotent: a redeploy writes the same value again. It talks
+  # to the web server, so it runs after it started; `ready` keeps `compose up`
+  # waiting for it.
+  first-login:
+    image: ghcr.io/timothepoznanski/poznote:6.100.0
+    restart: "no"
+    command: ["php", "/panelalpha-first-login.php"]
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - ./panelalpha-first-login.php:/panelalpha-first-login.php:ro
+    depends_on:
+      webserver:
+        condition: service_started
+    mem_limit: 128m
+
+  # Upstream binds it to 127.0.0.1 only; here it stays on the compose network.
+  mcp-server:
+    image: ghcr.io/timothepoznanski/poznote-mcp:6.100.0
+    restart: always
+    environment:
+      POZNOTE_API_URL: http://webserver:80/api/v1
+      POZNOTE_DEBUG: ${POZNOTE_DEBUG:-false}
+      POZNOTE_USER_ID: ${POZNOTE_USER_ID:-1}
+      POZNOTE_MCP_AUTH_TOKEN: ${POZNOTE_MCP_AUTH_TOKEN:-}
+    volumes:
+      - poznote-data:/var/www/html/data:ro
+    depends_on:
+      - webserver
+
+  # No-op gate: `compose up -d` returns only once the login is complete and
+  # the startup guide is closed.
+  ready:
+    image: ghcr.io/timothepoznanski/poznote:6.100.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      first-login:
+        condition: service_completed_successfully
+    mem_limit: 32m
+
+volumes:
+  poznote-data: {}

@@ -1,0 +1,73 @@
+# Compose-replace: the repository's docker-compose.yml builds the same image and
+# keeps the same named volume, but nothing in it creates an account (manage.js
+# is the only way in: "there is no public sign-up") and the server refuses to
+# start without a JWT_SECRET of 32+ characters. This keeps upstream's shape and
+# closes both gaps before the app is reachable:
+#   - hamachill-data at /data: SQLite, uploads, soundboards, stamps
+#   - JWT_SECRET from ~/.panelalpha/hamachill/app.env, generated once per
+#     account by hooks/prepare.sh (a wipe rebuild empties ~/project, not that)
+#   - the first account created by `seed` with the engine's login BEFORE the app
+#     publishes its port
+services:
+  # Builds the image and creates the first account in it with the app's own
+  # account manager (manage.js). Exits; no published port.
+  seed:
+    build:
+      context: .
+    image: hamachill:local
+    restart: "no"
+    command: ["/bin/sh", "/panelalpha-seed.sh"]
+    # HAMACHILL_ADMIN_USERNAME / HAMACHILL_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    environment:
+      DATA_DIR: /data
+      HAMACHILL_LANG: en
+    volumes:
+      - hamachill-data:/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    mem_limit: 512m
+
+  hamachill:
+    image: hamachill:local
+    pull_policy: never
+    restart: unless-stopped
+    env_file:
+      # JWT_SECRET, generated once per account by hooks/prepare.sh.
+      - ../.panelalpha/hamachill/app.env
+    environment:
+      DATA_DIR: /data
+      # The address the browser reaches it on: Socket.IO and the CORS check.
+      PUBLIC_ORIGIN: ${PA_PUBLIC_URL}
+      # The account's nginx adds one X-Forwarded-For hop (the visitor's
+      # address), so the per-IP auth rate limit counts visitors, not the proxy.
+      TRUST_PROXY: "1"
+    volumes:
+      - hamachill-data:/data
+    ports:
+      - "3000:3000"
+    healthcheck:
+      # node:trixie-slim has no curl, so the image checks itself with node.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 15s
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    mem_limit: 1g
+
+  # No-op gate: `compose up -d` returns only once hamachill answers.
+  ready:
+    image: hamachill:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      hamachill:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  hamachill-data: {}

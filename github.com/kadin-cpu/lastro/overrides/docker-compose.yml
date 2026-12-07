@@ -1,0 +1,91 @@
+# Compose-replace: the repository's docker-compose.yml is a development setup.
+# It publishes the database (5432), the API (8080, bypassing the client) and a
+# demo Active Directory (GLAuth, 3893) on the account, lets the frontend talk to
+# a Vite dev server on 5173 only (its CORS default), and runs the API with
+# APP_ENV=development and a dev-only JWT_SECRET. This runs the same three
+# services from the repository with:
+#   - the site alone published (web on 3000, as upstream has it), the database
+#     and the API reachable only on the compose network
+#   - no demo directory: without LDAP_URL the app greys out its "Rede" tab, and
+#     the demo users it would offer do not exist
+#   - JWT_SECRET and the database password generated per account by the engine
+#     (ComposePlaceholders, the same value wherever the name repeats)
+#   - ADMIN_EMAIL / ADMIN_PASSWORD from ~/.panelalpha/app-credentials.env:
+#     bootstrapAdmin (backend/cmd/api/main.go) creates that admin while the
+#     users table is empty, and leaves every later start alone
+#   - a `ready` gate that signs in with that login through the API's own
+#     /api/v1/auth/login before `web` is created, so the site is published only
+#     once the password works, and a deploy whose bootstrap failed fails instead
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lastro
+      POSTGRES_PASSWORD: ${LASTRO_DB_PASSWORD:?LASTRO_DB_PASSWORD is required}
+      POSTGRES_DB: lastro
+    volumes:
+      - lastro-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lastro -d lastro"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 512m
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      # ADMIN_EMAIL / ADMIN_PASSWORD, generated and kept by the engine. Read only
+      # by bootstrapAdmin, and only while the users table is empty.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      APP_ENV: production
+      APP_URL: ${PA_PUBLIC_URL}
+      CORS_ORIGINS: ${PA_PUBLIC_URL}
+      DATABASE_URL: postgres://lastro:${LASTRO_DB_PASSWORD:?LASTRO_DB_PASSWORD is required}@db:5432/lastro?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?at least 32 characters, e.g. openssl rand -hex 32}
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 512m
+
+  web:
+    build: ./frontend
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      api:
+        condition: service_started
+      # The gate the deploy waits on: the site is not created until the login
+      # the engine generated has signed in, and a failure here fails `up`.
+      ready:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 128m
+
+  # Signs in once with the generated login and exits; `web` depends on it
+  # completing successfully, so nothing is published before it passes.
+  ready:
+    image: nginx:1.27-alpine
+    restart: "no"
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    entrypoint: ["/bin/sh", "/panelalpha-ready.sh"]
+    volumes:
+      - ./panelalpha-ready.sh:/panelalpha-ready.sh:ro
+    depends_on:
+      api:
+        condition: service_started
+    mem_limit: 64m
+
+volumes:
+  lastro-db: {}

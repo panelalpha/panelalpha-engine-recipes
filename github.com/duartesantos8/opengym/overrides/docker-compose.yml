@@ -1,0 +1,73 @@
+# The repository's docker-compose.yml, as a hosting stack: the same two images
+# built from this checkout, the API's data on a named volume instead of ./data,
+# and the passkey domain (RP_ID, ORIGIN) set to the account's public address.
+services:
+  api:
+    build:
+      context: ./api
+      target: default
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      # Reachable only through `web`, which overwrites X-Forwarded-For.
+      TRUST_PROXY: "1"
+      RP_ID: ${PA_PUBLIC_HOST}
+      ORIGIN: ${PA_PUBLIC_URL}
+      RP_NAME: openGym
+    volumes:
+      # users, passkeys, per-user state, the session secret and uploads.
+      - data:/data
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 512m
+
+  # The React build served by nginx, proxying /api to `api`: one origin, as
+  # passkeys need.
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      NGINX_PORT: "8080"
+      BACKEND: api
+      PORT: "3000"
+      RESOLVER: 127.0.0.11
+      CF_CONNECTING_IP: ""
+      BASE_PATH: ""
+      MEDIA_UPLOAD_MAX: 112m
+      MCP_BACKEND: mcp
+      MCP_PORT: "3100"
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    mem_limit: 128m
+
+  # No-op gate: `compose up -d` returns only once the web container answers.
+  # The API image again (cached build), so no extra image is pulled.
+  ready:
+    build:
+      context: ./api
+      target: default
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 16m
+
+volumes:
+  data: {}

@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  GymSynk is a gym management portal: a Kotlin/Spring Boot API (apps/api, Flyway
+  on Postgres, refresh tokens and the 120-second QR check-in tokens in Redis) and
+  a Next.js staff portal and member PWA (apps/web) that proxies /api/v1 to it.
+  The repository is not deployable as it stands: its README runs `setup-cli.sh`,
+  which is not in the checkout, docker-compose.dev.yml is only Postgres and
+  Redis for `./gradlew bootRun` + `pnpm dev:web`, there is no Dockerfile, and
+  next.config.ts falls back to a hard-coded https://funny-baron.outray.app. So
+  the engine's Next.js path deploys the portal alone, its every /api/v1 call is
+  proxied to a host that is gone ("funny-baron.outray.app is offline"), and
+  /login renders a form with nothing behind it.
+
+  This recipe runs the application instead: postgres:16 and redis:7 on the
+  project's own network, the API built from the repository's own Gradle wrapper
+  (api.Dockerfile, port 8080), the portal built from apps/web (web.Dockerfile,
+  port 3000) with its /api/v1 rewrite pointed at the api service, and a
+  one-shot `seed` service.
+
+  The first account can only be created by the first-run wizard, whose last
+  step posts every organisation field and the admin to POST /api/v1/setup
+  (apps/web/src/app/setup, SetupController.executeSetup); afterwards it answers
+  400 and the wizard redirects to /login. There is no registration and no
+  DEFAULT_ADMIN-style environment variable. `seed` runs the same endpoint with
+  the login the engine generates (`credentials:` below: e-mail
+  admin@gymsynk.local and a password, written to
+  ~/.panelalpha/app-credentials.env), and web publishes its port only once
+  `seed` has exited 0, so /setup is never open to a visitor. On the named
+  Postgres volume a redeploy finds setup already complete and leaves the
+  account, and any password the owner changed, alone. The login is returned by
+  GET /projects/{name}/app-credentials and signs in at /login, which leads to
+  /dashboard.
+
+  The payment mode is CASH_ONLY, so no gateway key is needed. Member OTP codes
+  and receipt mail go through Resend and need RESEND_API_KEY in the project's
+  environment; staff sign-in does not. POSTGRES_PASSWORD and APP_JWT_SECRET are
+  generated once by the prepare hook into ~/.panelalpha/gymsynk/secrets.env.
+id: gymsynk
+extends: compose
+check:
+  - _baseline/api-wired
+credentials:
+  login_path: /login
+  fields:
+    GYMSYNK_ADMIN_EMAIL: {kind: email, value: admin@gymsynk.local}
+    GYMSYNK_ADMIN_PASSWORD: {kind: password}

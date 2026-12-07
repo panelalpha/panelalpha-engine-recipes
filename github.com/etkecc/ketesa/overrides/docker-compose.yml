@@ -1,0 +1,97 @@
+# Ketesa is a client only: without a homeserver beside it the login page has
+# nothing to sign in to. This replaces the engine's generated compose file
+# with the homeserver, the account the recipe seeds into it, and nginx serving
+# the built client in front of both:
+#   - homeserver.yaml, the signing key, SQLite and the media store on `synapse`
+#   - the admin registered by `seed` BEFORE the app publishes its port, through
+#     the generated config's registration_shared_secret; Synapse's own
+#     registration stays closed
+services:
+  # Builds the client from package.json and serves it; also the reverse proxy
+  # for /_matrix and /_synapse, so the browser sees one origin.
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile.panelalpha
+    image: ketesa:local
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      # The entrypoint writes config.json (restrictBaseUrl) and the well-known
+      # file from these, so the login form asks for username and password only.
+      PA_PUBLIC_URL: ${PA_PUBLIC_URL}
+      PA_PUBLIC_HOST: ${PA_PUBLIC_HOST}
+    ports:
+      - "80:80"
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 5s
+    mem_limit: 256m
+
+  # One-shot `generate`: writes homeserver.yaml and the signing key on first
+  # boot; on later deploys it reports the config exists and changes nothing.
+  generate:
+    image: matrixdotorg/synapse:v1.162.0
+    restart: "no"
+    command: ["generate"]
+    environment:
+      # The server name is permanent (it is part of every user id).
+      SYNAPSE_SERVER_NAME: ${PA_PUBLIC_HOST}
+      SYNAPSE_REPORT_STATS: "no"
+    volumes:
+      - synapse_data:/data
+    mem_limit: 512m
+
+  # The homeserver. No published port: the browser reaches it through `app`.
+  synapse:
+    image: matrixdotorg/synapse:v1.162.0
+    restart: unless-stopped
+    volumes:
+      - synapse_data:/data
+    depends_on:
+      generate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fSs", "-o", "/dev/null", "http://127.0.0.1:8008/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 1g
+
+  # Registers the engine's admin with register_new_matrix_user against the
+  # generated config's registration_shared_secret; exits. No published port.
+  # The password goes in a 0600 file, not on the command line.
+  seed:
+    image: matrixdotorg/synapse:v1.162.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "/panelalpha-seed.sh"]
+    # KETESA_ADMIN_USERNAME / KETESA_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - synapse_data:/data
+      - ./panelalpha-seed.sh:/panelalpha-seed.sh:ro
+    depends_on:
+      synapse:
+        condition: service_healthy
+    mem_limit: 256m
+
+  # No-op gate: `compose up -d` returns only once the client answers.
+  ready:
+    image: matrixdotorg/synapse:v1.162.0
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  synapse_data: {}

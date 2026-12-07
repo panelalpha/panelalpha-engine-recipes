@@ -1,0 +1,92 @@
+# Compose-replace: the repository ships no root compose file, and its app
+# needs a Postgres the engine does not provision. This builds the repository's
+# own dockerfile (Next.js standalone output) and runs it beside Postgres 14
+# with the repository's schema:
+#   - releases + releases_tracking from containers/database/schema, which
+#     initdb applies once, to the empty xavia-db volume
+#   - release bundles on xavia-releases (BLOB_STORAGE_TYPE=local, /app/local-releases)
+#   - ADMIN_PASSWORD from the engine (~/.panelalpha/app-credentials.env),
+#     UPLOAD_KEY from hooks/prepare.sh (~/.panelalpha/xavia-ota/upload.env)
+#   - POSTGRES_PASSWORD generated once by hooks/prepare.sh into
+#     ~/.panelalpha/xavia-ota/db.env
+services:
+  db:
+    image: postgres:14-alpine
+    restart: unless-stopped
+    env_file:
+      # POSTGRES_PASSWORD
+      - ../.panelalpha/xavia-ota/db.env
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: releases_db
+    volumes:
+      - xavia-db:/var/lib/postgresql/data
+      # The repository's own schema (releases.sql, tracking.sql); initdb runs
+      # them only on a volume with no data yet. The trailing slash keeps the
+      # engine's missing-file guard from reading the '.' in
+      # /docker-entrypoint-initdb.d as a file extension of a bound file.
+      - ./containers/database/schema:/docker-entrypoint-initdb.d/:ro
+    healthcheck:
+      # TCP, so it stays red while the init scripts still run.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d releases_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+    mem_limit: 384m
+
+  xavia-ota:
+    build:
+      context: .
+      dockerfile: dockerfile
+    image: xavia-ota:local
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ../.panelalpha/xavia-ota/db.env
+      # UPLOAD_KEY, generated once by hooks/prepare.sh.
+      - ../.panelalpha/xavia-ota/upload.env
+      # ADMIN_PASSWORD, kept by the engine.
+      - ../.panelalpha/app-credentials.env
+    environment:
+      # The base URL the client downloads manifests and assets from.
+      HOST: ${PA_PUBLIC_URL}
+      # Next's standalone server.js binds to $HOSTNAME when it is set, and
+      # Docker sets it to the container id: 0.0.0.0 is what the healthcheck's
+      # 127.0.0.1 and the account's published port both need.
+      HOSTNAME: 0.0.0.0
+      BLOB_STORAGE_TYPE: local
+      DB_TYPE: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_DB: releases_db
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+    volumes:
+      - xavia-releases:/app/local-releases
+    ports:
+      - "3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    mem_limit: 768m
+
+  # No-op gate: `compose up -d` returns only once the app answers.
+  ready:
+    image: xavia-ota:local
+    pull_policy: never
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c", "exit 0"]
+    depends_on:
+      xavia-ota:
+        condition: service_healthy
+    mem_limit: 32m
+
+volumes:
+  xavia-db: {}
+  xavia-releases: {}

@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../../_schema.json
+description: >-
+  Superstreamer is a video pipeline: transcode and package media, then serve
+  dynamic HLS playlists. It is a Bun monorepo -- `apps/api` is a Hono API on
+  :3000 (Postgres for state, Redis/BullMQ for its queues), `apps/app` is the
+  dashboard, a Vite/React SPA that nginx serves on :3000 and that reads the API
+  address at runtime from `window.__ENV__`, filled by nginx SSI -- plus an
+  `artisan` worker and a `stitcher` service this recipe leaves out. The
+  repository's `docker/docker-compose.yml` is the maintainer's stack: it takes
+  a `.env` nobody writes, publishes five ports and unpinned `latest` images.
+  This recipe runs the published images the project releases (Docker Hub
+  carries only `latest` and `alpha`, no version tags) with Postgres and Redis
+  on named volumes, the API behind the dashboard's own nginx on the project's
+  single domain, and the dashboard's `PUBLIC_API_ENDPOINT` pointing at that
+  origin, so the SPA needs no CORS and no second port.
+
+  Nothing in the browser creates a user: the only auth surface is
+  `apps/app/src/routes/auth/_layout/sign-in.tsx`, which posts /token, and the
+  API exposes no register or user-creation route (`apps/api/src/index.ts`
+  routes only /token, /user, /storage, /jobs, /assets). The single account
+  comes from the migration `2024_10_26_init.ts`, which inserts `admin` with
+  the password `admin` -- documented in docs/guide/getting-started.md. The
+  engine generates the login (`credentials:` below, returned by GET
+  /projects/{name}/app-credentials and MCP app_credentials_get), and a one-shot
+  `seed` service replaces that published default with its own hash through the
+  application's own `Bun.password` (the implementation the API verifies with),
+  then signs in once against POST /token to prove it before the dashboard
+  publishes its port. A password changed later is left alone: the row is only
+  rewritten while it still verifies the shipped `admin`, and the seed never
+  adds a second row with the same username -- `getUserIdByCredentials` takes
+  the first match, so a duplicate would shadow the generated login.
+
+  S3 is where transcoded media lands; no bucket comes with an account, so the
+  S3_* values are placeholders that satisfy the API's own env schema and the
+  Storage page reports its errors. The login and the Assets page it lands on
+  are answered from Postgres and need no bucket. The `artisan` worker, the
+  `stitcher` and the Player page need the services this recipe does not run.
+credentials:
+  login_path: /auth/sign-in
+  fields:
+    # The username the shipped migration creates; the seed replaces the
+    # password baked in beside it.
+    SUPERSTREAMER_ADMIN_USER: {kind: username, value: admin}
+    SUPERSTREAMER_ADMIN_PASSWORD: {kind: password}

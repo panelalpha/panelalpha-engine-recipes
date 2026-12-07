@@ -1,0 +1,91 @@
+# The repository has no root entry point (diskover/ and diskover-web/); this
+# runs linuxserver's published image of the current release on Elasticsearch,
+# as linuxserver's compose does, and gives it the login the engine generates:
+#   - `seed` writes that login into the web UI's SQLite user table (/config)
+#     before the app publishes its port, so the published default account
+#     (diskover / darkdata) is never created and no login page answers a
+#     visitor with no account behind the credentials GO! shows
+#   - `ready` gates `compose up` on the app answering that login: it posts the
+#     form on /login.php and passes only on the 302 to index.php
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.29
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms1g -Xmx1g
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 30s
+    # 1 GB heap plus off-heap: 1.41 GiB measured idle.
+    mem_limit: 2048m
+
+  # No published port: it only writes the user row into /config/diskoverdb.sqlite3
+  # with the app's own password_hash(). The image's init has not run here, so the
+  # file it leaves is root's; the app's init-diskover-config chowns /config to
+  # abc on every start, which is the process php-fpm runs as.
+  seed:
+    image: lscr.io/linuxserver/diskover:v2.3.5-ls247
+    restart: "no"
+    entrypoint: ["php", "/panelalpha-seed.php"]
+    # DISKOVER_ADMIN_USERNAME / DISKOVER_ADMIN_PASSWORD, generated and kept by the engine.
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - config:/config
+      - ./panelalpha-seed.php:/panelalpha-seed.php:ro
+    mem_limit: 128m
+
+  app:
+    image: lscr.io/linuxserver/diskover:v2.3.5-ls247
+    restart: unless-stopped
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      seed:
+        condition: service_completed_successfully
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: Etc/UTC
+      ES_HOST: elasticsearch
+      ES_PORT: "9200"
+    volumes:
+      - config:/config
+      - data:/data
+    ports:
+      - "80:80"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://127.0.0.1/login.php || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+    mem_limit: 1536m
+
+  # The gate: `compose up -d` returns only once the app answers the generated
+  # login with a redirect to index.php. Exits 1 (and fails the deploy) on
+  # anything else, so a login page whose credentials do not work is not served.
+  ready:
+    image: lscr.io/linuxserver/diskover:v2.3.5-ls247
+    restart: "no"
+    entrypoint: ["php", "/panelalpha-verify.php"]
+    env_file:
+      - ../.panelalpha/app-credentials.env
+    volumes:
+      - ./panelalpha-verify.php:/panelalpha-verify.php:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: 128m
+
+volumes:
+  esdata: {}
+  config: {}
+  data: {}
